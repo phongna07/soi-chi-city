@@ -66,13 +66,34 @@ breaks, and common teen-code is expanded (`t` → tao, `r` → rồi, `nma` → 
 `đc` → được, …). Swear abbreviations are read letter by letter (`vl` → "vê lờ"). The list is `SLANG` in
 `tts.py`. Pass `expand_slang=False` to `Narrator.synthesize` to read the raw text.
 
+## Generate 9:16 Video (Minecraft + Threads UI + Voice)
+
+Turn any extracted post (plus its images, engagement counts, and selected comments) into a vertical 1080×1920 MP4
+video with Minecraft parkour gameplay in the background, a crisp Threads-style card overlay, and synced Vietnamese
+narration. Requires `ffmpeg` (and `yt-dlp` if auto-downloading Minecraft clips from YouTube).
+
+In the web UI (`uv run threads-extract-web`), check any extracted comments you want included, choose voices, card
+theme (`Light` or `Dark`), and Minecraft background (random, YouTube download, or upload), then click **Generate Video**.
+
+From the command line:
+
+```powershell
+uv run threads-extract URL --video
+uv run threads-extract URL --video --comments 3 --voice "Trúc Ly" --comment-voice "Hải Đăng"
+uv run threads-extract URL --video --read-thread --theme dark --bg minecraft-parkour-1.mp4
+```
+
+Generated videos are saved to `output/<shortcode>/videos/*.mp4`. Background clips live in `assets/backgrounds/`.
+
 From Python:
 
 ```python
 from threads_extract import fetch_post
 post = await fetch_post("https://www.threads.net/@user/post/CODE")
 post.text, [m.url for m in post.images]
+post.like_count, post.reply_count, post.repost_count, post.reshare_count
 [(a.author, a.text) for a in post.ancestors]   # reply chain above it, root first
+[(r.author, r.text) for r in post.replies]     # top replies/comments below it
 ```
 
 Accepted links: `threads.com` or `threads.net`, `/@user/post/CODE`, `/t/CODE`, or share links
@@ -82,7 +103,7 @@ following Threads' HTTP redirect, with a headless-browser fallback if that ever 
 ## Tests
 
 ```powershell
-uv run pytest            # offline parser tests
+uv run pytest            # offline parser, TTS, card & video tests
 uv run pytest -m live    # hits threads.com
 ```
 
@@ -91,5 +112,5 @@ uv run pytest -m live    # hits threads.com
 - Public posts only; private or deleted posts return "not found".
 - Read-aloud: the teen-code list picks one reading for ambiguous abbreviations (`t` → tao, not tôi;
   `th` → thằng), so some posts will read slightly off.
-- Extracts the post at the link and the posts above it, not the replies below it.
+- Replies below a post are limited to the top replies embedded in the initial page payload (~15–20 comments).
 - Relies on Threads' page structure; if Meta changes it, `parser.py` is the place to adjust.

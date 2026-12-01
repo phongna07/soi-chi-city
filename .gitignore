@@ -3,3 +3,8 @@ __pycache__/
 *.pyc
 .pytest_cache/
 output/
+assets/backgrounds/*.mp4
+assets/backgrounds/*.mov
+assets/backgrounds/*.webm
+assets/backgrounds/*.mkv
+assets/backgrounds/*.part

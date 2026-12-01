@@ -204,9 +204,9 @@ class Narrator:
                                  bool(v.get("featured"))))
             return out
 
-    def synthesize(self, text: str, voice: str | None, path: Path, expand_slang: bool = True,
-                   pace: float | None = None) -> float:
-        """Write `text` spoken by preset `voice` to a .wav at `path`. Returns seconds of audio."""
+    def synthesize_audio(self, text: str, voice: str | None, expand_slang: bool = True,
+                         pace: float | None = None):
+        """Synthesize `text` spoken by preset `voice`. Returns (resolved_voice, float32_audio, sample_rate)."""
         script = prepare_text(text, expand_slang)
         if not script:
             raise ValueError("Nothing to read: the post has no text.")
@@ -216,9 +216,17 @@ class Narrator:
             resolved_voice = self._resolve_locked(tts, voice)
             audio = tts.infer(script, voice=resolved_voice)
             audio = change_pace(audio, tts.sample_rate, rate)
+            return resolved_voice, audio, tts.sample_rate
+
+    def synthesize(self, text: str, voice: str | None, path: Path, expand_slang: bool = True,
+                   pace: float | None = None) -> float:
+        """Write `text` spoken by preset `voice` to a .wav at `path`. Returns seconds of audio."""
+        _, audio, sample_rate = self.synthesize_audio(text, voice, expand_slang, pace=pace)
+        with self._lock:
+            tts = self._model()
             path.parent.mkdir(parents=True, exist_ok=True)
             tts.save(audio, path)
-            return len(audio) / tts.sample_rate
+            return len(audio) / sample_rate
 
     def read_post(self, post: ThreadPost, folder: Path, voices: list[str] | None = None, include_thread: bool = False,
                   expand_slang: bool = True, pace: float | None = None) -> list[tuple[str, Path, float]]:

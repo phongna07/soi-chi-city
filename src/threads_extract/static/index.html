@@ -3,52 +3,138 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Threads Extract</title>
+<title>Threads Extract & Video Studio</title>
 <style>
-  :root { --bg:#fafafa; --fg:#111; --muted:#666; --card:#fff; --line:#e3e3e3; --accent:#111; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#101010; --fg:#f2f2f2; --muted:#999; --card:#181818; --line:#2c2c2c; --accent:#f2f2f2; } }
+  :root {
+    --bg:#fafafa; --fg:#111; --muted:#666; --card:#fff; --line:#e3e3e3; --accent:#111;
+    --soft:#f2f2f4; --brand:#2563eb; --ok:#16a34a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg:#101010; --fg:#f2f2f2; --muted:#9a9a9a; --card:#181818; --line:#2c2c2c; --accent:#f2f2f2;
+      --soft:#222226; --brand:#3b82f6; --ok:#22c55e;
+    }
+  }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 720px; margin: 0 auto; padding: 32px 16px; }
-  h1 { font-size: 20px; margin: 0 0 16px; }
+  main { max-width: 780px; margin: 0 auto; padding: 28px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.02em; }
+  .subtitle { color:var(--muted); font-size:13px; margin:0 0 18px; }
   form { display:flex; gap:8px; }
-  input { flex:1; min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--fg); font:inherit; }
-  button { padding:10px 16px; border:0; border-radius:10px; background:var(--accent); color:var(--bg); font:inherit; font-weight:600; cursor:pointer; }
+  input[type="url"], input[type="text"], select {
+    padding:9px 12px; border:1px solid var(--line); border-radius:10px;
+    background:var(--card); color:var(--fg); font:inherit;
+  }
+  form input { flex:1; min-width:0; }
+  button {
+    padding:9px 16px; border:0; border-radius:10px; background:var(--accent); color:var(--bg);
+    font:inherit; font-weight:600; cursor:pointer; white-space:nowrap;
+  }
+  button.secondary { background:var(--soft); color:var(--fg); border:1px solid var(--line); font-weight:500; }
+  button.primary-video { background:var(--brand); color:#fff; }
+  button.sm { padding:5px 10px; font-size:12px; border-radius:8px; }
   button:disabled { opacity:.5; cursor:wait; }
-  .status { color:var(--muted); margin:12px 0; min-height:1.5em; }
-  .status.err { color:#d33; }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; }
-  .head { display:flex; justify-content:space-between; gap:8px; color:var(--muted); font-size:13px; margin-bottom:8px; flex-wrap:wrap; }
-  .head a { color:inherit; }
+  .status { color:var(--muted); margin:10px 0; min-height:1.4em; font-size:14px; }
+  .status.err { color:#dc2626; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; }
+  .section-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
+  .section-title { font-weight:700; font-size:15px; display:flex; align-items:center; gap:8px; }
+  .pill { font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--soft); color:var(--muted); }
+
+  /* Post header & Threads stats */
+  .post-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
+  .author-box { display:flex; align-items:center; gap:10px; min-width:0; }
+  .avatar { width:38px; height:38px; border-radius:50%; object-fit:cover; background:var(--soft); flex:0 0 38px; border:1px solid var(--line); }
+  .avatar-ph {
+    width:38px; height:38px; border-radius:50%; background:linear-gradient(135deg,#6366f1,#ec4899);
+    color:#fff; font-weight:700; font-size:15px; display:flex; align-items:center; justify-content:center; flex:0 0 38px;
+  }
+  .author-meta { min-width:0; }
+  .author-handle { font-weight:700; font-size:14px; display:flex; align-items:center; gap:5px; }
+  .author-sub { color:var(--muted); font-size:12px; }
+  .verified-dot { color:#0095f6; font-size:13px; }
+  .open-link { color:var(--muted); font-size:12px; text-decoration:none; }
+  .open-link:hover { text-decoration:underline; }
   .text { white-space:pre-wrap; word-break:break-word; margin:0 0 12px; }
-  .row { display:flex; gap:8px; margin-bottom:12px; }
-  .row button { padding:6px 12px; font-size:13px; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:8px; }
+  .stats-bar { display:flex; gap:16px; flex-wrap:wrap; color:var(--muted); font-size:13px; margin:10px 0 12px; }
+  .stats-bar span { display:inline-flex; align-items:center; gap:4px; }
+  .row { display:flex; gap:8px; margin-bottom:12px; flex-wrap:wrap; align-items:center; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:8px; margin-bottom:8px; }
   .grid a { display:block; }
-  .grid img, .grid video { width:100%; border-radius:10px; display:block; background:var(--line); }
-  .folder { color:var(--muted); font-size:12px; margin-top:12px; word-break:break-all; }
-  .thread { margin-bottom:12px; }
-  .thread .label { color:var(--muted); font-size:13px; margin:0 0 8px; }
-  .anc { border-left:2px solid var(--line); padding:0 0 12px 12px; margin-left:8px; }
+  .grid img, .grid video { width:100%; border-radius:10px; display:block; background:var(--line); max-height:320px; object-fit:cover; }
+  .folder { color:var(--muted); font-size:12px; margin-top:8px; word-break:break-all; }
+
+  /* Ancestors */
+  .anc { border-left:2px solid var(--line); padding:0 0 12px 12px; margin-left:8px; margin-bottom:8px; }
   .anc .text { margin-bottom:8px; }
   .anc .grid { grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); }
-  .voice { margin-top:12px; }
+
+  /* Replies selector */
+  .replies-list { max-height: 360px; overflow-y: auto; display:flex; flex-direction:column; gap:8px; padding-right:4px; }
+  .reply-item {
+    display:flex; gap:10px; align-items:flex-start; padding:10px; border:1px solid var(--line);
+    border-radius:10px; cursor:pointer; transition:border-color .15s, background .15s;
+  }
+  .reply-item:hover { background:var(--soft); }
+  .reply-item.selected { border-color:var(--brand); background:color-mix(in srgb, var(--brand) 7%, var(--card)); }
+  .reply-item input[type="checkbox"] { margin-top:4px; width:16px; height:16px; accent-color:var(--brand); cursor:pointer; }
+  .reply-body { flex:1; min-width:0; }
+  .reply-top { display:flex; align-items:center; gap:8px; font-size:13px; margin-bottom:4px; flex-wrap:wrap; }
+  .reply-top .avatar, .reply-top .avatar-ph { width:24px; height:24px; flex:0 0 24px; font-size:11px; }
+  .reply-text { font-size:14px; white-space:pre-wrap; word-break:break-word; margin:0 0 6px; }
+  .reply-thumbs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px; }
+  .reply-thumbs img { height:64px; width:64px; object-fit:cover; border-radius:8px; border:1px solid var(--line); }
+  .reply-stats { font-size:12px; color:var(--muted); display:flex; gap:12px; }
+
+  /* Video Studio */
+  .studio-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; margin-bottom:12px; }
+  .field { display:flex; flex-direction:column; gap:4px; }
+  .field label { font-size:12px; color:var(--muted); font-weight:600; }
+  .field select { width:100%; font-size:13px; padding:7px 9px; }
+  .check-row { display:flex; gap:16px; flex-wrap:wrap; align-items:center; margin-bottom:12px; font-size:13px; color:var(--muted); }
+  .check-row label { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+  .bg-tools { margin:10px 0 12px; padding:10px 12px; border-radius:10px; background:var(--soft); display:none; }
+  .bg-tools.open { display:block; }
+  .bg-tools-row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .bg-tools-row input[type="text"] { flex:1; min-width:180px; font-size:13px; padding:6px 10px; }
+
+  /* Rendered Video Output */
+  .video-card {
+    display:grid; grid-template-columns: 240px minmax(0, 1fr); gap:16px; align-items:start;
+    padding:14px 0 4px; border-top:1px solid var(--line); margin-top:12px;
+  }
+  @media (max-width: 620px) { .video-card { grid-template-columns: 1fr; } }
+  .video-card video {
+    width:100%; aspect-ratio:9/16; border-radius:12px; background:#000;
+    box-shadow:0 8px 24px rgba(0,0,0,0.22);
+  }
+  .video-meta h3 { margin:0 0 6px; font-size:15px; }
+  .meta-line { color:var(--muted); font-size:13px; margin:0 0 10px; }
+  .timeline { list-style:none; margin:0 0 12px; padding:0; display:flex; flex-direction:column; gap:6px; }
+  .timeline li { font-size:13px; padding:6px 10px; border-radius:8px; background:var(--soft); }
+  .timeline .ts { font-family:ui-monospace, monospace; font-size:12px; color:var(--brand); font-weight:600; margin-right:6px; }
+  .dl-btn {
+    display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border-radius:9px;
+    background:var(--accent); color:var(--bg); text-decoration:none; font-size:13px; font-weight:600;
+  }
+
+  /* Voice-only card */
   .voice .controls { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
-  .voice select { padding:6px 8px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:var(--fg); font:inherit; font-size:13px; max-width:100%; }
-  .voice .controls button { padding:6px 12px; font-size:13px; }
+  .voice select { padding:6px 8px; font-size:13px; max-width:100%; }
   .voice label { color:var(--muted); font-size:13px; display:flex; gap:4px; align-items:center; }
   .clip { display:grid; grid-template-columns:minmax(0, 1fr) auto; gap:4px 12px; align-items:center; padding:8px 0; border-top:1px solid var(--line); }
   .clip .who { font-weight:600; }
   .clip .desc { color:var(--muted); font-size:12px; font-weight:400; }
   .clip audio { grid-column:1 / -1; width:100%; height:36px; }
-  .clip .err { color:#d33; font-size:13px; grid-column:1 / -1; }
+  .clip .err { color:#dc2626; font-size:13px; grid-column:1 / -1; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Threads Extract</h1>
+  <h1>Threads Extract & Video Studio</h1>
+  <p class="subtitle">Paste any Threads post or reply link to extract text, images, comments, Vietnamese narration, and 9:16 Minecraft videos.</p>
   <form id="f">
-    <input id="url" type="url" placeholder="Paste a Threads post link…" autofocus required>
+    <input id="url" type="url" placeholder="Paste a Threads post or comment link…" autofocus required>
     <button id="go">Extract</button>
   </form>
   <div id="status" class="status"></div>
@@ -58,10 +144,34 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 
+function fmtCount(n) {
+  if (n == null) return null;
+  if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+  if (n >= 1e3) return (n / 1e3).toFixed(1).replace(/\.0$/, "") + "K";
+  return String(n);
+}
+
+function fmtRelTime(ts) {
+  if (!ts) return "";
+  const d = Math.max(0, Math.floor(Date.now() / 1000 - ts));
+  if (d < 60) return "now";
+  if (d < 3600) return `${Math.floor(d / 60)}m`;
+  if (d < 86400) return `${Math.floor(d / 3600)}h`;
+  if (d < 86400 * 7) return `${Math.floor(d / 86400)}d`;
+  if (d < 86400 * 365) return `${Math.floor(d / (86400 * 7))}w`;
+  return `${Math.floor(d / (86400 * 365))}y`;
+}
+
+function fmtSec(s) {
+  const m = Math.floor(s / 60);
+  const r = (s % 60).toFixed(1).padStart(4, "0");
+  return `${m}:${r}`;
+}
+
 async function extract(url) {
   $("go").disabled = true;
   $("status").className = "status";
-  $("status").textContent = "Loading post… (first run takes a few seconds)";
+  $("status").textContent = "Loading post & comments… (first run takes a few seconds)";
   $("result").innerHTML = "";
   try {
     const r = await fetch("/api/extract", { method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({ url }) });
@@ -77,39 +187,185 @@ async function extract(url) {
   }
 }
 
+function avatarHtml(p) {
+  const src = p.author_avatar_local || p.author_avatar;
+  if (src) return `<img class="avatar" src="${esc(src)}" alt="" onerror="this.style.display='none'">`;
+  const ch = esc((p.author || "T").slice(0, 1).toUpperCase());
+  return `<div class="avatar-ph">${ch}</div>`;
+}
+
+function statsHtml(p) {
+  const items = [
+    ["♥", fmtCount(p.like_count)],
+    ["💬", fmtCount(p.reply_count)],
+    ["↻", fmtCount(p.repost_count)],
+    ["↗", fmtCount(p.reshare_count)],
+  ].filter(([, v]) => v !== null);
+  if (!items.length) return "";
+  return `<div class="stats-bar">${items.map(([ic, v]) => `<span>${ic} ${esc(v)}</span>`).join("")}</div>`;
+}
+
 function mediaHtml(list) {
-  return list.map(m => m.type === "video"
-    ? `<video src="${esc(m.local_url || m.url)}" controls poster=""></video>`
+  return (list || []).map(m => m.type === "video"
+    ? `<video src="${esc(m.local_url || m.url)}" controls poster="${esc(m.local_thumbnail_url || "")}"></video>`
     : `<a href="${esc(m.local_url || m.url)}" target="_blank"><img src="${esc(m.local_url || m.url)}" alt="${esc(m.alt_text)}"></a>`).join("");
 }
 
-function head(p) {
-  return `<div class="head"><span>@${esc(p.author)}${p.author_name ? " · " + esc(p.author_name) : ""}</span><a href="${esc(p.url)}" target="_blank">open on Threads</a></div>`;
+function postHeadHtml(p) {
+  const rel = fmtRelTime(p.taken_at);
+  const ver = p.author_verified ? `<span class="verified-dot" title="Verified">✔</span>` : "";
+  const sub = [p.author_name, rel].filter(Boolean).join(" · ");
+  return `
+    <div class="post-head">
+      <div class="author-box">
+        ${avatarHtml(p)}
+        <div class="author-meta">
+          <div class="author-handle">@${esc(p.author)}${ver}</div>
+          ${sub ? `<div class="author-sub">${esc(sub)}</div>` : ""}
+        </div>
+      </div>
+      <a class="open-link" href="${esc(p.url)}" target="_blank">open on Threads ↗</a>
+    </div>`;
 }
 
 function threadHtml(p) {
-  if (!p.ancestors.length && p.ancestors_complete) return "";
-  const gap = p.ancestors_complete ? "" : `<p class="label">Earlier posts in this thread are unavailable.</p>`;
-  const items = p.ancestors.map(a => {
+  const ancs = p.ancestors || [];
+  if (!ancs.length && p.ancestors_complete) return "";
+  const gap = p.ancestors_complete ? "" : `<p class="status">Earlier posts in this thread are unavailable.</p>`;
+  const items = ancs.map(a => {
     const m = mediaHtml(a.media);
-    return `<div class="anc">${head(a)}<p class="text">${esc(a.text) || "<em>(no text)</em>"}</p>${m ? `<div class="grid">${m}</div>` : ""}</div>`;
+    return `<div class="anc">${postHeadHtml(a)}<p class="text">${esc(a.text) || "<em>(no text)</em>"}</p>${statsHtml(a)}${m ? `<div class="grid">${m}</div>` : ""}</div>`;
   }).join("");
-  return `<div class="card thread"><p class="label">Replying in a thread (${p.ancestors.length} post${p.ancestors.length === 1 ? "" : "s"} above)</p>${gap}${items}</div>`;
+  return `<div class="card"><div class="section-head"><span class="section-title">Replying in a thread <span class="pill">${ancs.length} above</span></span></div>${gap}${items}</div>`;
+}
+
+function repliesHtml(p) {
+  const replies = p.replies || [];
+  if (!replies.length) return "";
+  const items = replies.map((r, i) => {
+    const thumbs = (r.media || []).map(m => {
+      const src = m.type === "video" ? (m.local_thumbnail_url || "") : (m.local_url || m.url);
+      return src ? `<img src="${esc(src)}" alt="">` : "";
+    }).join("");
+    const likes = fmtCount(r.like_count);
+    const reps = fmtCount(r.reply_count);
+    const rel = fmtRelTime(r.taken_at);
+    return `
+      <label class="reply-item" data-reply-card="${esc(r.shortcode)}">
+        <input type="checkbox" class="reply-check" value="${esc(r.shortcode)}">
+        <div class="reply-body">
+          <div class="reply-top">
+            ${avatarHtml(r)}
+            <strong>@${esc(r.author)}</strong>
+            ${rel ? `<span class="author-sub">${esc(rel)}</span>` : ""}
+            <span class="pill">#${i + 1}</span>
+          </div>
+          <p class="reply-text">${esc(r.text) || "<em>(media only)</em>"}</p>
+          ${thumbs ? `<div class="reply-thumbs">${thumbs}</div>` : ""}
+          <div class="reply-stats">
+            ${likes !== null ? `<span>♥ ${esc(likes)}</span>` : ""}
+            ${reps !== null ? `<span>💬 ${esc(reps)}</span>` : ""}
+          </div>
+        </div>
+      </label>`;
+  }).join("");
+  return `
+    <div class="card">
+      <div class="section-head">
+        <span class="section-title">Comments <span class="pill">${replies.length} extracted</span></span>
+        <div class="row" style="margin:0">
+          <button type="button" class="secondary sm" id="selTop3">Select top 3</button>
+          <button type="button" class="secondary sm" id="selTop5">Select top 5</button>
+          <button type="button" class="secondary sm" id="selNone">Clear</button>
+        </div>
+      </div>
+      <div class="replies-list" id="repliesList">${items}</div>
+    </div>`;
 }
 
 function render(p) {
   const media = mediaHtml(p.media);
+  const ancs = p.ancestors || [];
   $("result").innerHTML = `
     ${threadHtml(p)}
     <div class="card">
-      ${head(p)}
+      ${postHeadHtml(p)}
       <p class="text" id="text">${esc(p.text) || "<em>(no text)</em>"}</p>
-      <div class="row"><button id="copy">Copy text</button></div>
-      ${media ? `<div class="grid">${media}</div>` : `<div class="status">No images in this post.</div>`}
-      <div class="folder">Saved to ${esc(p.folder)}</div>
+      ${media ? `<div class="grid">${media}</div>` : ""}
+      ${statsHtml(p)}
+      <div class="row" style="margin-bottom:0">
+        <button id="copy" class="secondary sm">Copy text</button>
+        <span class="folder" style="margin:0">Saved to ${esc(p.folder)}</span>
+      </div>
     </div>
+
+    ${repliesHtml(p)}
+
+    <div class="card" id="videoStudio">
+      <div class="section-head">
+        <span class="section-title">🎬 Generate Video <span class="pill">9:16 · Minecraft + Threads UI + Voice</span></span>
+        <button type="button" class="secondary sm" id="toggleBgTools">+ Add Minecraft BG</button>
+      </div>
+
+      <div class="bg-tools" id="bgTools">
+        <div class="bg-tools-row" style="margin-bottom:8px">
+          <input type="text" id="ytUrl" placeholder="YouTube URL (leave blank to download a random Minecraft parkour clip)">
+          <button type="button" class="secondary sm" id="dlYtBtn">Download clip</button>
+        </div>
+        <div class="bg-tools-row">
+          <input type="file" id="bgFile" accept="video/mp4,video/webm,video/quicktime,.mp4,.mov,.webm,.mkv" style="font-size:13px">
+          <button type="button" class="secondary sm" id="uploadBgBtn">Upload video</button>
+        </div>
+        <div id="bgStatus" class="status" style="margin:6px 0 0"></div>
+      </div>
+
+      <div class="studio-grid">
+        <div class="field">
+          <label for="vidVoice">Post voice</label>
+          <select id="vidVoice"><option>Loading voices…</option></select>
+        </div>
+        <div class="field">
+          <label for="vidCommentVoice">Comment voice</label>
+          <select id="vidCommentVoice"><option value="">Same as post voice</option></select>
+        </div>
+        <div class="field">
+          <label for="vidPace">Speaking pace</label>
+          <select id="vidPace">
+            <option value="0.9">0.9x</option>
+            <option value="1">1.0x</option>
+            <option value="1.1" selected>1.1x (default)</option>
+            <option value="1.2">1.2x</option>
+            <option value="1.3">1.3x</option>
+            <option value="1.5">1.5x</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="vidBg">Minecraft background</label>
+          <select id="vidBg"><option value="random">Loading backgrounds…</option></select>
+        </div>
+        <div class="field">
+          <label for="vidTheme">Card style</label>
+          <select id="vidTheme">
+            <option value="light" selected>Light (Classic Threads)</option>
+            <option value="dark">Dark (Threads Dark)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="check-row">
+        ${ancs.length ? `<label><input type="checkbox" id="vidAncestors"> Include thread above (${ancs.length} post${ancs.length === 1 ? "" : "s"})</label>` : ""}
+        <label><input type="checkbox" id="vidSlang" checked> Expand Vietnamese slang (t → tao, r → rồi…)</label>
+      </div>
+
+      <div class="row" style="margin-bottom:4px">
+        <button type="button" class="primary-video" id="genVideoBtn" disabled>Generate Video</button>
+      </div>
+      <div id="vidStatus" class="status"></div>
+      <div id="videos"></div>
+    </div>
+
     <div class="card voice">
-      <div class="head"><span>Read aloud (VieNeu-TTS)</span></div>
+      <div class="section-head"><span class="section-title">🔊 Read aloud only <span class="pill">VieNeu-TTS</span></span></div>
       <div class="controls">
         <select id="voice"><option>Loading voices…</option></select>
         <select id="pace" aria-label="Speaking pace">
@@ -121,36 +377,220 @@ function render(p) {
           <option value="1.3">1.3x</option>
           <option value="1.5">1.5x</option>
         </select>
-        <button id="speak" disabled>Read aloud</button>
-        <button id="compare" disabled>Compare voices</button>
-        ${p.ancestors.length ? `<label><input type="checkbox" id="whole"> whole thread</label>` : ""}
+        <button id="speak" class="sm" disabled>Read aloud</button>
+        <button id="compare" class="secondary sm" disabled>Compare voices</button>
+        ${ancs.length ? `<label><input type="checkbox" id="whole"> whole thread</label>` : ""}
       </div>
       <div id="vstatus" class="status"></div>
       <div id="clips"></div>
     </div>`;
-  $("copy").onclick = async () => { await navigator.clipboard.writeText(p.text); $("copy").textContent = "Copied"; };
-  setupVoice(p);
+
+  $("copy").onclick = async () => { await navigator.clipboard.writeText(p.text); $("copy").textContent = "Copied ✓"; };
+  setupReplyPicker(p);
+  setupVoiceAndVideo(p);
 }
 
-let voiceList = null;  // fetched once; the first call also loads the voice model on the server
+function selectedReplyCodes() {
+  return [...document.querySelectorAll(".reply-check:checked")].map(el => el.value);
+}
+
+function updateGenButtonLabel() {
+  const btn = $("genVideoBtn");
+  if (!btn) return;
+  const n = selectedReplyCodes().length;
+  const incAnc = !!$("vidAncestors")?.checked;
+  const parts = [];
+  if (incAnc) parts.push("Thread");
+  else parts.push("Post");
+  if (n > 0) parts.push(`+${n} comment${n === 1 ? "" : "s"}`);
+  btn.textContent = `Generate Video (${parts.join(" ")})`;
+}
+
+function setupReplyPicker(p) {
+  const checks = [...document.querySelectorAll(".reply-check")];
+  const syncHighlight = () => {
+    checks.forEach(cb => cb.closest(".reply-item")?.classList.toggle("selected", cb.checked));
+    updateGenButtonLabel();
+  };
+  checks.forEach(cb => cb.addEventListener("change", syncHighlight));
+  $("vidAncestors")?.addEventListener("change", updateGenButtonLabel);
+
+  const selectN = n => {
+    checks.forEach((cb, i) => { cb.checked = i < n; });
+    syncHighlight();
+  };
+  if ($("selTop3")) $("selTop3").onclick = () => selectN(3);
+  if ($("selTop5")) $("selTop5").onclick = () => selectN(5);
+  if ($("selNone")) $("selNone").onclick = () => selectN(0);
+  updateGenButtonLabel();
+}
+
+let voiceList = null;
 const loadVoices = () => voiceList ??= fetch("/api/voices").then(r => r.ok ? r.json() : Promise.reject(new Error("Could not load voices")));
 
-async function setupVoice(p) {
-  const busy = on => { $("speak").disabled = $("compare").disabled = on; };
-  $("vstatus").textContent = p.text.trim() || p.ancestors.length ? "Loading the voice model…" : "";
+async function refreshBackgrounds(selectName = null) {
+  const sel = $("vidBg");
+  if (!sel) return;
+  try {
+    const r = await fetch("/api/backgrounds");
+    const d = await r.json();
+    const list = d.backgrounds || [];
+    const opts = [`<option value="random">🎲 Random Minecraft (${list.length} clip${list.length === 1 ? "" : "s"})</option>`];
+    for (const bg of list) {
+      const info = bg.duration ? ` (${Math.round(bg.duration)}s)` : "";
+      opts.push(`<option value="${esc(bg.name)}"${bg.name === selectName ? " selected" : ""}>${esc(bg.label)}${info}</option>`);
+    }
+    sel.innerHTML = opts.join("");
+    if (list.length === 0) {
+      $("bgStatus").textContent = "No clips yet — click 'Download clip' to auto-fetch a Minecraft parkour video (or Generate will auto-download one).";
+    }
+  } catch (e) {
+    sel.innerHTML = `<option value="random">🎲 Random Minecraft (auto)</option>`;
+  }
+}
+
+async function setupVoiceAndVideo(p) {
+  refreshBackgrounds();
+
+  // Background manager tools
+  $("toggleBgTools").onclick = () => $("bgTools").classList.toggle("open");
+  $("dlYtBtn").onclick = async () => {
+    const btn = $("dlYtBtn");
+    btn.disabled = true;
+    $("bgStatus").className = "status";
+    $("bgStatus").textContent = "Downloading Minecraft clip via yt-dlp… (takes ~15–60s)";
+    try {
+      const r = await fetch("/api/backgrounds/youtube", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ url: $("ytUrl").value.trim() || null }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || r.statusText);
+      $("ytUrl").value = "";
+      $("bgStatus").textContent = `Added ${d.added.label} (${d.added.duration ?? "?"}s, ${d.added.size_mb} MB)`;
+      await refreshBackgrounds(d.added.name);
+    } catch (e) {
+      $("bgStatus").className = "status err";
+      $("bgStatus").textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  $("uploadBgBtn").onclick = async () => {
+    const file = $("bgFile").files?.[0];
+    if (!file) { $("bgStatus").className = "status err"; $("bgStatus").textContent = "Pick a video file first."; return; }
+    const btn = $("uploadBgBtn");
+    btn.disabled = true;
+    $("bgStatus").className = "status";
+    $("bgStatus").textContent = `Uploading ${file.name}…`;
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const r = await fetch("/api/backgrounds/upload", { method: "POST", body: fd });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || r.statusText);
+      $("bgFile").value = "";
+      $("bgStatus").textContent = `Uploaded ${d.added.label} (${d.added.size_mb} MB)`;
+      await refreshBackgrounds(d.added.name);
+    } catch (e) {
+      $("bgStatus").className = "status err";
+      $("bgStatus").textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  // Load VieNeu voices
+  const busyAudio = on => { $("speak").disabled = $("compare").disabled = on; };
+  $("vstatus").textContent = "Loading the Vietnamese voice model…";
+  $("vidStatus").textContent = "Loading the Vietnamese voice model…";
   let v;
-  try { v = await loadVoices(); } catch (e) { voiceList = null; $("vstatus").className = "status err"; $("vstatus").textContent = e.message; return; }
+  try {
+    v = await loadVoices();
+  } catch (e) {
+    voiceList = null;
+    $("vstatus").className = "status err";
+    $("vstatus").textContent = e.message;
+    $("vidStatus").className = "status err";
+    $("vidStatus").textContent = e.message;
+    return;
+  }
+
   const byName = Object.fromEntries(v.voices.map(x => [x.name, x]));
-  const opt = x => `<option value="${esc(x.name)}"${x.name === v.default ? " selected" : ""}>${esc(x.name)} — ${esc(x.description)}</option>`;
-  $("voice").innerHTML = `<optgroup label="Editors' picks">${v.voices.filter(x => x.featured).map(opt).join("")}</optgroup>`
-    + `<optgroup label="More voices">${v.voices.filter(x => !x.featured).map(opt).join("")}</optgroup>`;
+  const opt = (x, def) => `<option value="${esc(x.name)}"${x.name === def ? " selected" : ""}>${esc(x.name)} — ${esc(x.description)}</option>`;
+  const voiceOptionsHtml = def =>
+    `<optgroup label="Editors' picks">${v.voices.filter(x => x.featured).map(x => opt(x, def)).join("")}</optgroup>`
+    + `<optgroup label="More voices">${v.voices.filter(x => !x.featured).map(x => opt(x, def)).join("")}</optgroup>`;
+
+  $("voice").innerHTML = voiceOptionsHtml(v.default);
+  $("vidVoice").innerHTML = voiceOptionsHtml(v.default);
+  $("vidCommentVoice").innerHTML = `<option value="" selected>Same as post voice</option>` + voiceOptionsHtml("");
+
   if (v.default_pace != null) {
-    const match = [...$("pace").options].find(o => Number(o.value) === Number(v.default_pace));
-    if (match) match.selected = true;
+    for (const selId of ["pace", "vidPace"]) {
+      const match = [...$(selId).options].find(o => Number(o.value) === Number(v.default_pace));
+      if (match) match.selected = true;
+    }
   }
   $("vstatus").textContent = "";
-  busy(false);
+  $("vidStatus").textContent = "";
+  busyAudio(false);
+  $("genVideoBtn").disabled = false;
+  updateGenButtonLabel();
 
+  // Generate Video handler
+  $("genVideoBtn").onclick = async () => {
+    const btn = $("genVideoBtn");
+    btn.disabled = true;
+    $("vidStatus").className = "status";
+    $("vidStatus").textContent = "Synthesizing Vietnamese voice, rendering Threads UI cards, and compositing Minecraft video…";
+    try {
+      const payload = {
+        shortcode: p.shortcode,
+        voice: $("vidVoice").value,
+        comment_voice: $("vidCommentVoice").value || null,
+        pace: Number($("vidPace").value),
+        include_ancestors: !!$("vidAncestors")?.checked,
+        reply_shortcodes: selectedReplyCodes(),
+        background: $("vidBg").value || "random",
+        theme: $("vidTheme").value,
+        expand_slang: !!$("vidSlang").checked,
+      };
+      const r = await fetch("/api/video", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(payload),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || r.statusText);
+      $("vidStatus").textContent = `Done! Generated ${d.duration}s vertical video (${d.width}×${d.height}).`;
+      const timeline = (d.segments || []).map(s => {
+        const snippet = (s.text || "(media)").replace(/\s+/g, " ").slice(0, 75);
+        return `<li><span class="ts">${fmtSec(s.start)}–${fmtSec(s.end)}</span><strong>@${esc(s.author)}</strong>: ${esc(snippet)}${s.text.length > 75 ? "…" : ""}</li>`;
+      }).join("");
+      const voiceSummary = d.voice === d.comment_voice ? d.voice : `${d.voice} / comments: ${d.comment_voice}`;
+      const block = document.createElement("div");
+      block.className = "video-card";
+      block.innerHTML = `
+        <video controls playsinline preload="metadata" src="${esc(d.url)}?t=${Date.now()}"></video>
+        <div class="video-meta">
+          <h3>${esc(d.filename)}</h3>
+          <p class="meta-line">${d.duration}s · ${d.width}×${d.height} · ${esc(voiceSummary)} (${d.pace}x) · ${esc(d.theme)} card · bg: ${esc(d.background)}</p>
+          <ul class="timeline">${timeline}</ul>
+          <a class="dl-btn" href="${esc(d.url)}" download="${esc(d.filename)}">⬇ Download MP4</a>
+        </div>`;
+      $("videos").prepend(block);
+      block.querySelector("video")?.play().catch(() => {});
+    } catch (e) {
+      $("vidStatus").className = "status err";
+      $("vidStatus").textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  // Existing Audio-only TTS handlers
   const say = async voice => {
     const pace = Number($("pace").value);
     const row = document.createElement("div");
@@ -165,15 +605,14 @@ async function setupVoice(p) {
     row.insertAdjacentHTML("beforeend", `<audio controls preload="auto" src="${esc(d.url)}?t=${Date.now()}"></audio>`);
     return row.querySelector("audio");
   };
-  $("speak").onclick = async () => { busy(true); try { (await say($("voice").value))?.play(); } finally { busy(false); } };
+  $("speak").onclick = async () => { busyAudio(true); try { (await say($("voice").value))?.play(); } finally { busyAudio(false); } };
   $("compare").onclick = async () => {
-    busy(true);
-    try { for (const name of [...v.samples].reverse()) await say(name); } finally { busy(false); }
+    busyAudio(true);
+    try { for (const name of [...v.samples].reverse()) await say(name); } finally { busyAudio(false); }
   };
 }
 
 $("f").onsubmit = e => { e.preventDefault(); extract($("url").value.trim()); };
-// Pasting a link extracts immediately.
 $("url").addEventListener("paste", () => setTimeout(() => { const v = $("url").value.trim(); if (/threads\.(com|net)\//i.test(v)) extract(v); }, 0));
 </script>
 </body>

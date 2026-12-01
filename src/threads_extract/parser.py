@@ -56,6 +56,14 @@ class ThreadPost:
     # Posts this one replies to, root first, immediate parent last. If the chain could not be completed
     # (parent deleted or private), ancestors[0].reply_to_pk (or self.reply_to_pk when empty) is still set.
     ancestors: list["ThreadPost"] = field(default_factory=list)
+    author_avatar: str | None = None
+    author_verified: bool = False
+    like_count: int | None = None
+    reply_count: int | None = None
+    repost_count: int | None = None
+    reshare_count: int | None = None
+    # Direct replies/comments to this post embedded in the page (ranked order from Threads).
+    replies: list["ThreadPost"] = field(default_factory=list)
 
     @property
     def ancestors_complete(self) -> bool:
@@ -138,7 +146,10 @@ def index_posts(html: str) -> dict[str, dict]:
     for data in _json_blobs(html):
         for node in _walk(data):
             if _is_post(node) and node.get("pk"):
-                posts.setdefault(str(node["pk"]), node)
+                pk = str(node["pk"])
+                existing = posts.get(pk)
+                if existing is None or (existing.get("like_count") is None and node.get("like_count") is not None):
+                    posts[pk] = node
     return posts
 
 
@@ -196,6 +207,15 @@ def _extract_text(post: dict) -> str:
     return "".join(f.get("plaintext") or "" for f in frags)
 
 
+def _opt_int(value: Any) -> int | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def post_from_json(post: dict, url: str | None = None) -> ThreadPost:
     user = post.get("user") or {}
     items = post.get("carousel_media") or [post]
@@ -216,6 +236,12 @@ def post_from_json(post: dict, url: str | None = None) -> ThreadPost:
         pk=str(post["pk"]) if post.get("pk") else None,
         reply_to_pk=str(reply_to_pk) if reply_to_pk else None,
         reply_to_author=reply_to_author or None,
+        author_avatar=user.get("profile_pic_url") or None,
+        author_verified=bool(user.get("is_verified")),
+        like_count=_opt_int(post.get("like_count")),
+        reply_count=_opt_int(info.get("direct_reply_count")),
+        repost_count=_opt_int(info.get("repost_count")),
+        reshare_count=_opt_int(info.get("reshare_count")),
     )
 
 
@@ -234,9 +260,33 @@ def ancestors_from_index(post: ThreadPost, posts: dict[str, dict], max_depth: in
     return chain
 
 
-def parse_post_html(html: str, url: str, with_ancestors: bool = True) -> ThreadPost:
+def replies_from_index(post: ThreadPost, posts: dict[str, dict], max_replies: int = 20) -> list[ThreadPost]:
+    """Collect direct replies to `post` embedded in `posts`, preserving Threads' page ranking order."""
+    if not post.pk:
+        return []
+    exclude = {post.pk, *(a.pk for a in post.ancestors if a.pk)}
+    out: list[ThreadPost] = []
+    for pk, node in posts.items():
+        if pk in exclude:
+            continue
+        info = node.get("text_post_app_info") or {}
+        parent_pk = info.get("reply_to_post_id")
+        if parent_pk is not None and str(parent_pk) == post.pk:
+            reply = post_from_json(node)
+            if reply.text.strip() or reply.media:
+                out.append(reply)
+                if len(out) >= max_replies:
+                    break
+    return out
+
+
+def parse_post_html(html: str, url: str, with_ancestors: bool = True, with_replies: bool = True) -> ThreadPost:
     canonical, code = parse_threads_url(url)
     post = post_from_json(find_post_json(html, code), canonical)
-    if with_ancestors and post.reply_to_pk:
-        post.ancestors = ancestors_from_index(post, index_posts(html))
+    if (with_ancestors and post.reply_to_pk) or (with_replies and post.pk):
+        indexed = index_posts(html)
+        if with_ancestors and post.reply_to_pk:
+            post.ancestors = ancestors_from_index(post, indexed)
+        if with_replies and post.pk:
+            post.replies = replies_from_index(post, indexed)
     return post

@@ -140,7 +140,7 @@ class ThreadsFetcher:
             parent_url = post_url(pk_to_shortcode(top.reply_to_pk), top.reply_to_author)
             canonical, code = parse_threads_url(parent_url)
             try:
-                parent = parse_post_html(await self._load(canonical, code), canonical)
+                parent = parse_post_html(await self._load(canonical, code), canonical, with_replies=False)
             except PostNotFound:
                 return  # deleted or private: leave top.reply_to_pk set so callers can see the gap
             new = [p for p in [*parent.ancestors, parent] if p.pk not in seen]
