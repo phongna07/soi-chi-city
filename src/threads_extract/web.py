@@ -226,8 +226,23 @@ async def create_video(req: VideoRequest) -> dict:
 
 
 def main() -> None:
+    import argparse
     import uvicorn
 
-    port = int(os.environ.get("PORT", "8000"))
-    print(f"Open http://127.0.0.1:{port}")
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    parser = argparse.ArgumentParser(description="Run the Threads Extract web UI.")
+    parser.add_argument(
+        "--host",
+        default=os.environ.get("HOST", "0.0.0.0"),
+        help="Interface to bind to (default: $HOST or 0.0.0.0)",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=int(os.environ.get("PORT", "8080")),
+        help="Port to listen on (default: $PORT or 8080)",
+    )
+    args = parser.parse_args()
+
+    display_host = "127.0.0.1" if args.host == "0.0.0.0" else args.host
+    print(f"Listening on http://{args.host}:{args.port} (local: http://{display_host}:{args.port})")
+    uvicorn.run(app, host=args.host, port=args.port)

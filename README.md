@@ -19,9 +19,11 @@ Web page: paste a link and it extracts immediately.
 
 ```powershell
 uv run threads-extract-web
+# or choose host/port (defaults: HOST=0.0.0.0, PORT=8080)
+uv run threads-extract-web --host 0.0.0.0 --port 8080
 ```
 
-Then open http://127.0.0.1:8000.
+Then open http://127.0.0.1:8080 (or `http://<server-ip>:8080` from another machine).
 
 Command line:
 
