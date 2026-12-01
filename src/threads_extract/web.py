@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -23,6 +23,7 @@ from .backgrounds import (
     save_uploaded_background,
 )
 from .fetcher import ThreadsFetcher
+from .history import HistoryStore
 from .normalizer import (
     AINormalizerError,
     check_ollama_status,
@@ -38,10 +39,26 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 BACKGROUNDS_DIR = default_backgrounds_dir()
 BACKGROUNDS_DIR.mkdir(parents=True, exist_ok=True)
 _INDEX = (Path(__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
+_HISTORY_STORES: dict[Path, HistoryStore] = {}
+
+
+def get_history_store() -> HistoryStore:
+    """Return the SQLite HistoryStore for the current OUTPUT_DIR (or THREADS_HISTORY_DB)."""
+    env_path = os.environ.get("THREADS_HISTORY_DB")
+    db_path = Path(env_path).resolve() if env_path else (OUTPUT_DIR / "history.db").resolve()
+    store = _HISTORY_STORES.get(db_path)
+    if store is None:
+        is_new = not db_path.exists()
+        store = HistoryStore(db_path)
+        if is_new:
+            store.import_existing(OUTPUT_DIR)
+        _HISTORY_STORES[db_path] = store
+    return store
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    get_history_store()
     app.state.fetcher = ThreadsFetcher()
     app.state.narrator = Narrator()  # the voice model loads on the first /api/voices, /api/speak, or /api/video call
     await app.state.fetcher.start()
@@ -118,6 +135,21 @@ async def extract(req: ExtractRequest) -> dict:
     return data
 
 
+@app.get("/api/posts/{shortcode}")
+def get_saved_post(shortcode: str) -> dict:
+    """Load an already-extracted post from disk without re-scraping Threads."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", shortcode):
+        raise HTTPException(400, "Bad shortcode")
+    folder = OUTPUT_DIR / shortcode
+    meta_path = folder / "post.json"
+    if not meta_path.is_file():
+        raise HTTPException(404, "Saved post not found")
+    data = json.loads(meta_path.read_text(encoding="utf-8"))
+    attach_local_urls(data, shortcode)
+    data["folder"] = str(folder)
+    return data
+
+
 @app.get("/api/voices")
 def voices() -> dict:
     narrator: Narrator = app.state.narrator
@@ -141,25 +173,41 @@ def speak(req: SpeakRequest) -> dict:
     posts = [*meta.get("ancestors", []), meta] if req.thread else [meta]
     text = "\n".join(p["text"] for p in posts if p.get("text", "").strip())
 
+    store = get_history_store()
     narrator: Narrator = app.state.narrator
     try:
         voice = narrator.resolve(req.voice)
         name = f"{'thread-' if req.thread else ''}{slug(voice)}.wav"
+        out_path = OUTPUT_DIR / req.shortcode / "voices" / name
         seconds = narrator.synthesize(
             text,
             voice,
-            OUTPUT_DIR / req.shortcode / "voices" / name,
+            out_path,
             pace=req.pace,
             use_ai=req.use_ai,
             ai_model=req.ai_model,
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
+    url = f"/output/{req.shortcode}/voices/{name}"
+    record = store.record_audio(
+        meta=meta,
+        path=out_path,
+        url=url,
+        voice=voice,
+        pace=req.pace,
+        duration=seconds,
+        include_ancestors=req.thread,
+        use_ai=req.use_ai,
+        ai_model=req.ai_model,
+    )
     return {
+        "history_id": record.id,
+        "created_at": record.created_at,
         "voice": voice,
         "pace": req.pace,
         "seconds": round(seconds, 1),
-        "url": f"/output/{req.shortcode}/voices/{name}",
+        "url": url,
     }
 
 
@@ -226,7 +274,14 @@ async def normalize_endpoint(req: NormalizeRequest) -> dict:
                 replies = list(meta.get("replies") or [])
                 if req.reply_shortcodes is not None:
                     by_code = {str(r.get("shortcode")): r for r in replies if r.get("shortcode")}
-                    replies = [by_code[c] for c in req.reply_shortcodes if c in by_code]
+                    seen: set[str] = set()
+                    ordered: list[dict] = []
+                    for code in req.reply_shortcodes:
+                        key = str(code)
+                        if key in by_code and key not in seen:
+                            seen.add(key)
+                            ordered.append(by_code[key])
+                    replies = ordered
                 for rep in replies:
                     rtext = str(rep.get("text") or "")
                     if not rtext.strip():
@@ -318,6 +373,7 @@ async def create_video(req: VideoRequest) -> dict:
         raise HTTPException(404, "Extract the post first")
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
 
+    store = get_history_store()
     narrator: Narrator = app.state.narrator
     fetcher = getattr(app.state, "fetcher", None)
     browser = getattr(fetcher, "_browser", None) if fetcher is not None else None
@@ -343,7 +399,76 @@ async def create_video(req: VideoRequest) -> dict:
         raise HTTPException(400, str(e))
     except RuntimeError as e:
         raise HTTPException(500, str(e))
-    return result.to_dict(req.shortcode)
+
+    record = await asyncio.to_thread(
+        store.record_video,
+        meta=meta,
+        result=result,
+        include_ancestors=req.include_ancestors,
+        reply_shortcodes=req.reply_shortcodes,
+        use_ai=req.use_ai,
+        ai_model=req.ai_model,
+    )
+    payload = result.to_dict(req.shortcode)
+    payload["history_id"] = record.id
+    payload["created_at"] = record.created_at
+    payload["reply_shortcodes"] = record.reply_shortcodes
+    return payload
+
+
+@app.get("/api/history")
+def list_history(
+    kind: Literal["all", "video", "audio"] = Query("all"),
+    q: str | None = Query(None),
+    shortcode: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+) -> dict:
+    """List saved clip history from the local SQLite database, newest first."""
+    store = get_history_store()
+    kind_filter = None if kind == "all" else kind
+    records, total = store.list_clips(
+        kind=kind_filter,
+        shortcode=shortcode,
+        query=q,
+        limit=limit,
+        offset=offset,
+    )
+    return {
+        "items": [r.to_dict(output_dir=OUTPUT_DIR) for r in records],
+        "total": total,
+        "counts": store.counts(),
+        "limit": limit,
+        "offset": offset,
+        "db_path": str(store.db_path),
+    }
+
+
+@app.get("/api/history/{clip_id}")
+def get_history_item(clip_id: int) -> dict:
+    """Fetch one clip record by ID."""
+    record = get_history_store().get(clip_id)
+    if record is None:
+        raise HTTPException(404, "History entry not found")
+    return record.to_dict(output_dir=OUTPUT_DIR)
+
+
+@app.delete("/api/history/{clip_id}")
+def delete_history_item(clip_id: int, delete_file: bool = Query(False)) -> dict:
+    """Delete a clip entry from SQLite history (and optionally remove the file on disk)."""
+    store = get_history_store()
+    deleted = store.delete(clip_id, delete_file=delete_file, allowed_root=OUTPUT_DIR)
+    if not deleted:
+        raise HTTPException(404, "History entry not found")
+    return {"deleted": True, "id": clip_id, "counts": store.counts()}
+
+
+@app.post("/api/history/sync")
+def sync_history() -> dict:
+    """Scan OUTPUT_DIR for any generated clips not yet recorded in SQLite."""
+    store = get_history_store()
+    added = store.import_existing(OUTPUT_DIR)
+    return {"added": added, "counts": store.counts()}
 
 
 def main() -> None:

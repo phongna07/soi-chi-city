@@ -134,9 +134,12 @@ def select_entries(
     chosen_replies: list[dict[str, Any]] = []
     if reply_shortcodes is not None:
         by_code = {str(r.get("shortcode")): r for r in all_replies if r.get("shortcode")}
+        seen: set[str] = set()
         for code in reply_shortcodes:
-            if code in by_code:
-                chosen_replies.append(by_code[code])
+            key = str(code)
+            if key in by_code and key not in seen:
+                seen.add(key)
+                chosen_replies.append(by_code[key])
     elif max_replies > 0:
         chosen_replies = all_replies[:max_replies]
 

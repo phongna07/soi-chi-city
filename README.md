@@ -91,18 +91,24 @@ Turn any extracted post (plus its images, engagement counts, and selected commen
 video with Minecraft parkour gameplay in the background, a crisp Threads-style card overlay, and synced Vietnamese
 narration. Requires `ffmpeg` (and `yt-dlp` if auto-downloading Minecraft clips from YouTube).
 
-In the web UI (`uv run threads-extract-web`), check any extracted comments you want included, choose voices, card
-theme (`Light` or `Dark`), and Minecraft background (random, YouTube download, or upload), then click **Generate Video**.
+In the web UI (`uv run threads-extract-web`), check any extracted comments you want included, drag (`⋮⋮`) or use
+`↑` / `↓` (plus `Sort by likes`, `Reverse`, `Reset order`) in **Speaking & Video Order** to arrange the exact order
+they appear and are spoken, choose voices, card theme (`Light` or `Dark`), and Minecraft background (random, YouTube
+download, or upload), then click **Generate Video**. All generated video and audio clips are saved automatically to a
+local SQLite database (`output/history.db`, override with `THREADS_HISTORY_DB`) and can be browsed, searched, played,
+re-opened in Studio, or deleted from the **History** tab.
 
 From the command line:
 
 ```powershell
 uv run threads-extract URL --video
 uv run threads-extract URL --video --comments 3 --voice "Trúc Ly" --comment-voice "Hải Đăng"
+uv run threads-extract URL --video --comment-order 3,1,2   # custom comment appearance & narration order
 uv run threads-extract URL --video --read-thread --theme dark --bg minecraft-parkour-1.mp4
+uv run threads-extract --history                           # view recent clips from output/history.db
 ```
 
-Generated videos are saved to `output/<shortcode>/videos/*.mp4`. Background clips live in `assets/backgrounds/`.
+Generated videos are saved to `output/<shortcode>/videos/*.mp4`, and clip history is stored in `output/history.db`. Background clips live in `assets/backgrounds/`.
 
 From Python:
 

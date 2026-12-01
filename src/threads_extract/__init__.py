@@ -2,6 +2,7 @@
 
 from .cli import main
 from .fetcher import ThreadsFetcher, fetch_post
+from .history import ClipRecord, HistoryStore
 from .normalizer import (
     DEFAULT_AI_MODEL,
     AINormalizerError,
@@ -15,7 +16,9 @@ from .video import VideoResult, generate_video
 
 __all__ = [
     "AINormalizerError",
+    "ClipRecord",
     "DEFAULT_AI_MODEL",
+    "HistoryStore",
     "InvalidThreadsUrl",
     "Media",
     "NormalizeResult",

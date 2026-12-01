@@ -7,21 +7,37 @@
 <style>
   :root {
     --bg:#fafafa; --fg:#111; --muted:#666; --card:#fff; --line:#e3e3e3; --accent:#111;
-    --soft:#f2f2f4; --brand:#2563eb; --ok:#16a34a;
+    --soft:#f2f2f4; --brand:#2563eb; --ok:#16a34a; --danger:#dc2626;
   }
   @media (prefers-color-scheme: dark) {
     :root {
       --bg:#101010; --fg:#f2f2f2; --muted:#9a9a9a; --card:#181818; --line:#2c2c2c; --accent:#f2f2f2;
-      --soft:#222226; --brand:#3b82f6; --ok:#22c55e;
+      --soft:#222226; --brand:#3b82f6; --ok:#22c55e; --danger:#ef4444;
     }
   }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  main { max-width: 780px; margin: 0 auto; padding: 28px 16px 64px; }
+  main { max-width: 820px; margin: 0 auto; padding: 24px 16px 64px; }
   h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.02em; }
-  .subtitle { color:var(--muted); font-size:13px; margin:0 0 18px; }
+  .subtitle { color:var(--muted); font-size:13px; margin:0 0 16px; }
+  .hidden { display:none !important; }
+
+  /* Top header & tabs */
+  .topbar { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:14px; }
+  .topbar .subtitle { margin:2px 0 0; }
+  .nav-tabs {
+    display:inline-flex; gap:4px; padding:4px; border-radius:12px;
+    background:var(--soft); border:1px solid var(--line);
+  }
+  .nav-tab {
+    padding:7px 14px; border:0; border-radius:9px; background:transparent; color:var(--muted);
+    font:inherit; font-size:13px; font-weight:600; cursor:pointer; display:inline-flex; align-items:center; gap:6px;
+  }
+  .nav-tab:hover { color:var(--fg); }
+  .nav-tab.active { background:var(--card); color:var(--fg); box-shadow:0 1px 3px rgba(0,0,0,0.08); }
+
   form { display:flex; gap:8px; }
-  input[type="url"], input[type="text"], select {
+  input[type="url"], input[type="text"], input[type="search"], select {
     padding:9px 12px; border:1px solid var(--line); border-radius:10px;
     background:var(--card); color:var(--fg); font:inherit;
   }
@@ -32,14 +48,19 @@
   }
   button.secondary { background:var(--soft); color:var(--fg); border:1px solid var(--line); font-weight:500; }
   button.primary-video { background:var(--brand); color:#fff; }
+  button.danger-btn { background:color-mix(in srgb, var(--danger) 12%, var(--card)); color:var(--danger); border:1px solid color-mix(in srgb, var(--danger) 35%, var(--line)); font-weight:600; }
   button.sm { padding:5px 10px; font-size:12px; border-radius:8px; }
-  button:disabled { opacity:.5; cursor:wait; }
+  button.xs { padding:3px 7px; font-size:12px; border-radius:6px; line-height:1.2; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
   .status { color:var(--muted); margin:10px 0; min-height:1.4em; font-size:14px; }
-  .status.err { color:#dc2626; }
+  .status.err { color:var(--danger); }
   .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; }
   .section-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:12px; flex-wrap:wrap; }
-  .section-title { font-weight:700; font-size:15px; display:flex; align-items:center; gap:8px; }
+  .section-title { font-weight:700; font-size:15px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   .pill { font-size:11px; font-weight:600; padding:2px 8px; border-radius:999px; background:var(--soft); color:var(--muted); }
+  .pill.brand { background:color-mix(in srgb, var(--brand) 16%, var(--soft)); color:var(--brand); }
+  .pill.ok { background:color-mix(in srgb, var(--ok) 15%, var(--soft)); color:var(--ok); }
+  .pill.warn { background:color-mix(in srgb, var(--danger) 12%, var(--soft)); color:var(--danger); }
 
   /* Post header & Threads stats */
   .post-head { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px; }
@@ -53,7 +74,7 @@
   .author-handle { font-weight:700; font-size:14px; display:flex; align-items:center; gap:5px; }
   .author-sub { color:var(--muted); font-size:12px; }
   .verified-dot { color:#0095f6; font-size:13px; }
-  .open-link { color:var(--muted); font-size:12px; text-decoration:none; }
+  .open-link { color:var(--muted); font-size:12px; text-decoration:none; white-space:nowrap; }
   .open-link:hover { text-decoration:underline; }
   .text { white-space:pre-wrap; word-break:break-word; margin:0 0 12px; }
   .stats-bar { display:flex; gap:16px; flex-wrap:wrap; color:var(--muted); font-size:13px; margin:10px 0 12px; }
@@ -69,8 +90,41 @@
   .anc .text { margin-bottom:8px; }
   .anc .grid { grid-template-columns:repeat(auto-fill, minmax(120px, 1fr)); }
 
+  /* Comment Order Queue */
+  .order-panel {
+    margin-bottom:12px; padding:12px; border-radius:12px;
+    background:var(--soft); border:1px solid var(--line);
+  }
+  .order-panel-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+  .order-panel-title { font-size:13px; font-weight:700; display:flex; align-items:center; gap:6px; }
+  .order-hint { font-size:12px; color:var(--muted); margin:0; padding:8px 10px; border:1px dashed var(--line); border-radius:9px; background:var(--card); }
+  .order-list { display:flex; flex-direction:column; gap:6px; }
+  .order-lead {
+    display:flex; align-items:center; gap:8px; padding:7px 10px; border-radius:9px;
+    background:var(--card); border:1px dashed var(--line); font-size:13px; color:var(--muted);
+  }
+  .order-item {
+    display:flex; align-items:center; gap:8px; padding:8px 10px; border-radius:9px;
+    background:var(--card); border:1px solid var(--line); cursor:grab;
+    transition:border-color .15s, opacity .15s, transform .12s, background .15s;
+    user-select:none;
+  }
+  .order-item:active { cursor:grabbing; }
+  .order-item.dragging { opacity:.42; border-style:dashed; }
+  .order-item.drag-over-top { box-shadow:inset 0 3px 0 0 var(--brand); border-color:var(--brand); }
+  .order-item.drag-over-bottom { box-shadow:inset 0 -3px 0 0 var(--brand); border-color:var(--brand); }
+  .drag-grip { color:var(--muted); font-size:14px; letter-spacing:-2px; padding:0 2px; flex:0 0 auto; cursor:grab; }
+  .order-num {
+    width:22px; height:22px; border-radius:50%; background:var(--brand); color:#fff;
+    font-size:11px; font-weight:700; display:inline-flex; align-items:center; justify-content:center; flex:0 0 22px;
+  }
+  .order-content { flex:1; min-width:0; font-size:13px; }
+  .order-content .order-author { font-weight:700; margin-right:6px; }
+  .order-content .order-snippet { color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; font-size:12px; }
+  .order-actions { display:flex; gap:4px; flex:0 0 auto; }
+
   /* Replies selector */
-  .replies-list { max-height: 360px; overflow-y: auto; display:flex; flex-direction:column; gap:8px; padding-right:4px; }
+  .replies-list { max-height: 380px; overflow-y: auto; display:flex; flex-direction:column; gap:8px; padding-right:4px; }
   .reply-item {
     display:flex; gap:10px; align-items:flex-start; padding:10px; border:1px solid var(--line);
     border-radius:10px; cursor:pointer; transition:border-color .15s, background .15s;
@@ -85,6 +139,8 @@
   .reply-thumbs { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px; }
   .reply-thumbs img { height:64px; width:64px; object-fit:cover; border-radius:8px; border:1px solid var(--line); }
   .reply-stats { font-size:12px; color:var(--muted); display:flex; gap:12px; }
+  .reply-order-badge { display:none; }
+  .reply-item.selected .reply-order-badge { display:inline-block; }
 
   /* Video Studio */
   .studio-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; margin-bottom:12px; }
@@ -100,7 +156,7 @@
 
   /* Rendered Video Output */
   .video-card {
-    display:grid; grid-template-columns: 240px minmax(0, 1fr); gap:16px; align-items:start;
+    display:grid; grid-template-columns: 220px minmax(0, 1fr); gap:16px; align-items:start;
     padding:14px 0 4px; border-top:1px solid var(--line); margin-top:12px;
   }
   @media (max-width: 620px) { .video-card { grid-template-columns: 1fr; } }
@@ -108,7 +164,12 @@
     width:100%; aspect-ratio:9/16; border-radius:12px; background:#000;
     box-shadow:0 8px 24px rgba(0,0,0,0.22);
   }
-  .video-meta h3 { margin:0 0 6px; font-size:15px; }
+  .video-missing {
+    width:100%; aspect-ratio:9/16; border-radius:12px; background:var(--soft); border:1px dashed var(--line);
+    display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;
+    padding:16px; color:var(--muted); font-size:13px; gap:6px;
+  }
+  .video-meta h3 { margin:0 0 6px; font-size:15px; word-break:break-word; }
   .meta-line { color:var(--muted); font-size:13px; margin:0 0 10px; }
   .timeline { list-style:none; margin:0 0 12px; padding:0; display:flex; flex-direction:column; gap:6px; }
   .timeline li { font-size:13px; padding:6px 10px; border-radius:8px; background:var(--soft); }
@@ -119,10 +180,9 @@
   .ai-row .ai-head { font-weight:700; margin-bottom:4px; display:flex; justify-content:space-between; gap:8px; }
   .ai-row .ai-raw { color:var(--muted); margin-bottom:4px; }
   .ai-row .ai-out { color:var(--fg); font-weight:500; }
-  .pill.ok { background:color-mix(in srgb, var(--ok) 15%, var(--soft)); color:var(--ok); }
   .dl-btn {
-    display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border-radius:9px;
-    background:var(--accent); color:var(--bg); text-decoration:none; font-size:13px; font-weight:600;
+    display:inline-flex; align-items:center; gap:6px; padding:7px 12px; border-radius:8px;
+    background:var(--accent); color:var(--bg); text-decoration:none; font-size:12px; font-weight:600;
   }
 
   /* Voice-only card */
@@ -133,19 +193,85 @@
   .clip .who { font-weight:600; }
   .clip .desc { color:var(--muted); font-size:12px; font-weight:400; }
   .clip audio { grid-column:1 / -1; width:100%; height:36px; }
-  .clip .err { color:#dc2626; font-size:13px; grid-column:1 / -1; }
+  .clip .err { color:var(--danger); font-size:13px; grid-column:1 / -1; }
+
+  /* History view */
+  .hist-toolbar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
+  .hist-toolbar input[type="search"] { flex:1; min-width:200px; font-size:14px; padding:8px 12px; }
+  .filter-pills { display:flex; gap:6px; flex-wrap:wrap; }
+  .filter-pill {
+    padding:6px 11px; border-radius:999px; border:1px solid var(--line); background:var(--soft);
+    color:var(--muted); font-size:12px; font-weight:600; cursor:pointer;
+  }
+  .filter-pill.active { background:var(--brand); color:#fff; border-color:var(--brand); }
+  .hist-db-note { font-size:12px; color:var(--muted); margin:6px 0 0; word-break:break-all; }
+  .hist-card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:12px; }
+  .hist-card .video-card { border-top:0; padding-top:0; margin-top:0; }
+  .hist-top { display:flex; justify-content:space-between; align-items:flex-start; gap:8px; margin-bottom:6px; flex-wrap:wrap; }
+  .hist-badges { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .hist-excerpt {
+    font-size:14px; margin:6px 0 10px; white-space:pre-wrap; word-break:break-word;
+    display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;
+  }
+  .hist-details { margin:0 0 12px; }
+  .hist-details summary { cursor:pointer; font-size:13px; font-weight:600; color:var(--brand); margin-bottom:6px; }
+  .hist-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .del-confirm { display:inline-flex; gap:6px; flex-wrap:wrap; align-items:center; padding:4px 8px; border-radius:8px; background:var(--soft); border:1px solid var(--line); }
+  .hist-audio-row { display:flex; flex-direction:column; gap:10px; }
+  .hist-audio-row audio { width:100%; height:38px; }
+  .hist-empty { text-align:center; padding:36px 16px; color:var(--muted); }
+  .hist-more-wrap { text-align:center; margin-top:12px; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Threads Extract & Video Studio</h1>
-  <p class="subtitle">Paste any Threads post or reply link to extract text, images, comments, Vietnamese narration, and 9:16 Minecraft videos.</p>
-  <form id="f">
-    <input id="url" type="url" placeholder="Paste a Threads post or comment link…" autofocus required>
-    <button id="go">Extract</button>
-  </form>
-  <div id="status" class="status"></div>
-  <div id="result"></div>
+  <div class="topbar">
+    <div>
+      <h1>Threads Extract & Video Studio</h1>
+      <p class="subtitle">Extract posts, arrange comment order, narrate in Vietnamese, and browse your SQLite clip history.</p>
+    </div>
+    <nav class="nav-tabs" aria-label="Views">
+      <button type="button" class="nav-tab active" id="tabStudio">🎬 Studio</button>
+      <button type="button" class="nav-tab" id="tabHistory">🗂 History <span class="pill" id="historyBadge">0</span></button>
+    </nav>
+  </div>
+
+  <!-- STUDIO VIEW -->
+  <section id="studioView">
+    <form id="f">
+      <input id="url" type="url" placeholder="Paste a Threads post or comment link…" autofocus required>
+      <button id="go">Extract</button>
+    </form>
+    <div id="status" class="status"></div>
+    <div id="result"></div>
+  </section>
+
+  <!-- HISTORY VIEW -->
+  <section id="historyView" class="hidden">
+    <div class="card">
+      <div class="section-head" style="margin-bottom:10px">
+        <span class="section-title">🗂 Generated Clip History <span class="pill" id="histTotalPill">0 clips</span></span>
+        <div class="row" style="margin:0">
+          <button type="button" class="secondary sm" id="histSyncBtn" title="Scan output folder for any untracked videos">Scan folder</button>
+          <button type="button" class="secondary sm" id="histRefreshBtn">↻ Refresh</button>
+        </div>
+      </div>
+      <div class="hist-toolbar">
+        <input type="search" id="histSearch" placeholder="Search by author, text, shortcode, voice, or filename…">
+        <div class="filter-pills">
+          <button type="button" class="filter-pill active" data-hist-kind="all" id="histFilterAll">All</button>
+          <button type="button" class="filter-pill" data-hist-kind="video" id="histFilterVideo">Videos</button>
+          <button type="button" class="filter-pill" data-hist-kind="audio" id="histFilterAudio">Audio</button>
+        </div>
+      </div>
+      <div id="histStatus" class="status" style="margin:4px 0 0; min-height:0"></div>
+      <div id="histDbNote" class="hist-db-note"></div>
+    </div>
+    <div id="histList"></div>
+    <div class="hist-more-wrap hidden" id="histMoreWrap">
+      <button type="button" class="secondary" id="histMoreBtn">Load more</button>
+    </div>
+  </section>
 </main>
 <script>
 const $ = id => document.getElementById(id);
@@ -169,11 +295,42 @@ function fmtRelTime(ts) {
   return `${Math.floor(d / (86400 * 365))}y`;
 }
 
+function fmtIsoDate(iso) {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  const rel = fmtRelTime(Math.floor(dt.getTime() / 1000));
+  const local = dt.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  return rel ? `${local} (${rel} ago)` : local;
+}
+
 function fmtSec(s) {
   const m = Math.floor(s / 60);
   const r = (s % 60).toFixed(1).padStart(4, "0");
   return `${m}:${r}`;
 }
+
+/* ==================== TAB NAVIGATION ==================== */
+let activeTab = "studio";
+function switchTab(tab) {
+  activeTab = tab;
+  const isStudio = tab === "studio";
+  $("studioView").classList.toggle("hidden", !isStudio);
+  $("historyView").classList.toggle("hidden", isStudio);
+  $("tabStudio").classList.toggle("active", isStudio);
+  $("tabHistory").classList.toggle("active", !isStudio);
+  if (!isStudio) {
+    loadHistory({ reset: true });
+  }
+}
+$("tabStudio").onclick = () => switchTab("studio");
+$("tabHistory").onclick = () => switchTab("history");
+
+/* ==================== STUDIO STATE ==================== */
+let currentPost = null;
+let selectedReplyOrder = []; // Ordered list of reply shortcodes for video appearance & narration
+let replyByCode = new Map();
+let replyRankByCode = new Map();
 
 async function extract(url) {
   $("go").disabled = true;
@@ -191,6 +348,24 @@ async function extract(url) {
     $("status").textContent = e.message;
   } finally {
     $("go").disabled = false;
+  }
+}
+
+async function openSavedPostInStudio(shortcode, preset = null) {
+  switchTab("studio");
+  $("status").className = "status";
+  $("status").textContent = `Loading saved post ${shortcode}…`;
+  try {
+    const r = await fetch(`/api/posts/${encodeURIComponent(shortcode)}`);
+    const data = await r.json();
+    if (!r.ok) throw new Error(data.detail || r.statusText);
+    if (data.url) $("url").value = data.url;
+    render(data, preset);
+    $("status").textContent = preset ? `Loaded @${data.author} with saved clip settings & comment order.` : "";
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  } catch (e) {
+    $("status").className = "status err";
+    $("status").textContent = e.message;
   }
 }
 
@@ -266,6 +441,7 @@ function repliesHtml(p) {
             <strong>@${esc(r.author)}</strong>
             ${rel ? `<span class="author-sub">${esc(rel)}</span>` : ""}
             <span class="pill">#${i + 1}</span>
+            <span class="pill brand reply-order-badge" data-order-badge="${esc(r.shortcode)}"></span>
           </div>
           <p class="reply-text">${esc(r.text) || "<em>(media only)</em>"}</p>
           ${thumbs ? `<div class="reply-thumbs">${thumbs}</div>` : ""}
@@ -286,11 +462,36 @@ function repliesHtml(p) {
           <button type="button" class="secondary sm" id="selNone">Clear</button>
         </div>
       </div>
+
+      <div class="order-panel" id="replyOrderPanel">
+        <div class="order-panel-head">
+          <span class="order-panel-title">Speaking & Video Order <span class="pill brand" id="orderSummaryPill">Post only</span></span>
+          <div class="row hidden" id="orderSortTools" style="margin:0; gap:6px">
+            <button type="button" class="secondary xs" id="orderByLikes" title="Sort selected comments by like count">Sort by likes</button>
+            <button type="button" class="secondary xs" id="orderReverse" title="Reverse selected comment order">Reverse</button>
+            <button type="button" class="secondary xs" id="orderReset" title="Reset to original Threads order">Reset order</button>
+          </div>
+        </div>
+        <div id="replyOrderList" class="order-list"></div>
+      </div>
+
       <div class="replies-list" id="repliesList">${items}</div>
     </div>`;
 }
 
-function render(p) {
+function render(p, preset = null) {
+  currentPost = p;
+  const replies = p.replies || [];
+  replyByCode = new Map();
+  replyRankByCode = new Map();
+  replies.forEach((r, idx) => {
+    if (r.shortcode) {
+      replyByCode.set(String(r.shortcode), r);
+      replyRankByCode.set(String(r.shortcode), idx);
+    }
+  });
+  selectedReplyOrder = [];
+
   const media = mediaHtml(p.media);
   const ancs = p.ancestors || [];
   $("result").innerHTML = `
@@ -396,18 +597,19 @@ function render(p) {
     </div>`;
 
   $("copy").onclick = async () => { await navigator.clipboard.writeText(p.text); $("copy").textContent = "Copied ✓"; };
-  setupReplyPicker(p);
-  setupVoiceAndVideo(p);
+  setupReplyPicker(p, preset?.reply_shortcodes || null);
+  setupVoiceAndVideo(p, preset);
 }
 
+/* ==================== COMMENT SELECTION & ORDERING ==================== */
 function selectedReplyCodes() {
-  return [...document.querySelectorAll(".reply-check:checked")].map(el => el.value);
+  return [...selectedReplyOrder];
 }
 
 function updateGenButtonLabel() {
   const btn = $("genVideoBtn");
   if (!btn) return;
-  const n = selectedReplyCodes().length;
+  const n = selectedReplyOrder.length;
   const incAnc = !!$("vidAncestors")?.checked;
   const parts = [];
   if (incAnc) parts.push("Thread");
@@ -416,25 +618,208 @@ function updateGenButtonLabel() {
   btn.textContent = `Generate Video (${parts.join(" ")})`;
 }
 
-function setupReplyPicker(p) {
-  const checks = [...document.querySelectorAll(".reply-check")];
-  const syncHighlight = () => {
-    checks.forEach(cb => cb.closest(".reply-item")?.classList.toggle("selected", cb.checked));
+let draggedOrderCode = null;
+
+function renderReplyOrderQueue() {
+  const listEl = $("replyOrderList");
+  const summaryPill = $("orderSummaryPill");
+  const sortTools = $("orderSortTools");
+  if (!listEl || !currentPost) return;
+
+  const n = selectedReplyOrder.length;
+  const incAnc = !!$("vidAncestors")?.checked;
+  const leadLabel = incAnc ? "Thread + Main Post" : "Main Post";
+  if (summaryPill) {
+    summaryPill.textContent = n > 0 ? `${leadLabel} → ${n} comment${n === 1 ? "" : "s"}` : `${leadLabel} only`;
+  }
+  if (sortTools) {
+    sortTools.classList.toggle("hidden", n < 2);
+  }
+
+  // Sync checkboxes, card highlights, and "Video #N" badges in the main replies list
+  const posMap = new Map(selectedReplyOrder.map((code, idx) => [code, idx + 1]));
+  document.querySelectorAll(".reply-check").forEach(cb => {
+    const pos = posMap.get(cb.value);
+    cb.checked = pos != null;
+    const card = cb.closest(".reply-item");
+    card?.classList.toggle("selected", pos != null);
+    const badge = card?.querySelector("[data-order-badge]");
+    if (badge) {
+      badge.textContent = pos != null ? `Video #${pos}` : "";
+    }
+  });
+
+  if (n === 0) {
+    listEl.innerHTML = `<p class="order-hint">Check comments below to include them, then drag <strong>⋮⋮</strong> or click <strong>↑ ↓</strong> to arrange the exact order they appear &amp; are spoken after <strong>@${esc(currentPost.author)}</strong>.</p>`;
     updateGenButtonLabel();
+    return;
+  }
+
+  const postSnippet = (currentPost.text || "(media only)").replace(/\s+/g, " ").slice(0, 80);
+  const leadHtml = `
+    <div class="order-lead">
+      <span class="pill">START</span>
+      <strong>${esc(leadLabel)} · @${esc(currentPost.author)}</strong>
+      <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1">${esc(postSnippet)}</span>
+    </div>`;
+
+  const rowsHtml = selectedReplyOrder.map((code, idx) => {
+    const rep = replyByCode.get(code);
+    if (!rep) return "";
+    const snippet = (rep.text || "(media only)").replace(/\s+/g, " ");
+    const likes = fmtCount(rep.like_count);
+    const origRank = (replyRankByCode.get(code) ?? idx) + 1;
+    return `
+      <div class="order-item" draggable="true" data-order-code="${esc(code)}" data-order-idx="${idx}">
+        <span class="drag-grip" title="Drag to reorder">⋮⋮</span>
+        <span class="order-num">${idx + 1}</span>
+        <div class="order-content">
+          <div>
+            <span class="order-author">@${esc(rep.author)}</span>
+            <span class="pill">orig #${origRank}</span>
+            ${likes !== null ? `<span class="author-sub" style="margin-left:4px">♥ ${esc(likes)}</span>` : ""}
+          </div>
+          <span class="order-snippet">${esc(snippet)}</span>
+        </div>
+        <div class="order-actions">
+          <button type="button" class="secondary xs" data-move="up" data-code="${esc(code)}" title="Move earlier" ${idx === 0 ? "disabled" : ""}>↑</button>
+          <button type="button" class="secondary xs" data-move="down" data-code="${esc(code)}" title="Move later" ${idx === n - 1 ? "disabled" : ""}>↓</button>
+          <button type="button" class="secondary xs" data-move="remove" data-code="${esc(code)}" title="Remove from video">×</button>
+        </div>
+      </div>`;
+  }).join("");
+
+  listEl.innerHTML = leadHtml + rowsHtml;
+
+  // Bind move/remove buttons
+  listEl.querySelectorAll("[data-move]").forEach(btn => {
+    btn.addEventListener("click", e => {
+      e.stopPropagation();
+      const code = btn.dataset.code;
+      const action = btn.dataset.move;
+      const idx = selectedReplyOrder.indexOf(code);
+      if (idx === -1) return;
+      if (action === "up" && idx > 0) {
+        [selectedReplyOrder[idx - 1], selectedReplyOrder[idx]] = [selectedReplyOrder[idx], selectedReplyOrder[idx - 1]];
+      } else if (action === "down" && idx < selectedReplyOrder.length - 1) {
+        [selectedReplyOrder[idx + 1], selectedReplyOrder[idx]] = [selectedReplyOrder[idx], selectedReplyOrder[idx + 1]];
+      } else if (action === "remove") {
+        selectedReplyOrder.splice(idx, 1);
+      }
+      renderReplyOrderQueue();
+    });
+  });
+
+  // Bind HTML5 drag-and-drop reordering
+  const clearDropMarkers = () => {
+    listEl.querySelectorAll(".order-item").forEach(el => el.classList.remove("drag-over-top", "drag-over-bottom"));
   };
-  checks.forEach(cb => cb.addEventListener("change", syncHighlight));
-  $("vidAncestors")?.addEventListener("change", updateGenButtonLabel);
+  listEl.querySelectorAll(".order-item").forEach(item => {
+    item.addEventListener("dragstart", e => {
+      draggedOrderCode = item.dataset.orderCode;
+      item.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", draggedOrderCode);
+    });
+    item.addEventListener("dragend", () => {
+      draggedOrderCode = null;
+      item.classList.remove("dragging");
+      clearDropMarkers();
+    });
+    item.addEventListener("dragover", e => {
+      if (!draggedOrderCode || draggedOrderCode === item.dataset.orderCode) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      clearDropMarkers();
+      const rect = item.getBoundingClientRect();
+      const after = (e.clientY - rect.top) > rect.height / 2;
+      item.classList.add(after ? "drag-over-bottom" : "drag-over-top");
+    });
+    item.addEventListener("dragleave", () => {
+      item.classList.remove("drag-over-top", "drag-over-bottom");
+    });
+    item.addEventListener("drop", e => {
+      e.preventDefault();
+      const targetCode = item.dataset.orderCode;
+      const fromCode = draggedOrderCode || e.dataTransfer.getData("text/plain");
+      clearDropMarkers();
+      if (!fromCode || !targetCode || fromCode === targetCode) return;
+      const fromIdx = selectedReplyOrder.indexOf(fromCode);
+      const targetIdx = selectedReplyOrder.indexOf(targetCode);
+      if (fromIdx === -1 || targetIdx === -1) return;
+      const rect = item.getBoundingClientRect();
+      const after = (e.clientY - rect.top) > rect.height / 2;
+      selectedReplyOrder.splice(fromIdx, 1);
+      let insertAt = selectedReplyOrder.indexOf(targetCode);
+      if (after) insertAt += 1;
+      selectedReplyOrder.splice(insertAt, 0, fromCode);
+      renderReplyOrderQueue();
+    });
+  });
+
+  updateGenButtonLabel();
+}
+
+function setupReplyPicker(p, initialOrder = null) {
+  const checks = [...document.querySelectorAll(".reply-check")];
+
+  if (Array.isArray(initialOrder) && initialOrder.length) {
+    selectedReplyOrder = initialOrder.filter(c => replyByCode.has(String(c))).map(String);
+  }
+
+  checks.forEach(cb => {
+    cb.addEventListener("change", () => {
+      const code = cb.value;
+      const idx = selectedReplyOrder.indexOf(code);
+      if (cb.checked) {
+        if (idx === -1) selectedReplyOrder.push(code);
+      } else if (idx !== -1) {
+        selectedReplyOrder.splice(idx, 1);
+      }
+      renderReplyOrderQueue();
+    });
+  });
+
+  $("vidAncestors")?.addEventListener("change", () => {
+    renderReplyOrderQueue();
+    updateGenButtonLabel();
+  });
 
   const selectN = n => {
-    checks.forEach((cb, i) => { cb.checked = i < n; });
-    syncHighlight();
+    selectedReplyOrder = (p.replies || [])
+      .slice(0, n)
+      .map(r => r.shortcode)
+      .filter(Boolean)
+      .map(String);
+    renderReplyOrderQueue();
   };
   if ($("selTop3")) $("selTop3").onclick = () => selectN(3);
   if ($("selTop5")) $("selTop5").onclick = () => selectN(5);
   if ($("selNone")) $("selNone").onclick = () => selectN(0);
-  updateGenButtonLabel();
+
+  if ($("orderByLikes")) {
+    $("orderByLikes").onclick = () => {
+      selectedReplyOrder.sort((a, b) => (replyByCode.get(b)?.like_count || 0) - (replyByCode.get(a)?.like_count || 0));
+      renderReplyOrderQueue();
+    };
+  }
+  if ($("orderReverse")) {
+    $("orderReverse").onclick = () => {
+      selectedReplyOrder.reverse();
+      renderReplyOrderQueue();
+    };
+  }
+  if ($("orderReset")) {
+    $("orderReset").onclick = () => {
+      selectedReplyOrder.sort((a, b) => (replyRankByCode.get(a) ?? 0) - (replyRankByCode.get(b) ?? 0));
+      renderReplyOrderQueue();
+    };
+  }
+
+  renderReplyOrderQueue();
 }
 
+/* ==================== VOICES, BACKGROUNDS & GENERATION ==================== */
 let voiceList = null;
 const loadVoices = () => voiceList ??= fetch("/api/voices").then(r => r.ok ? r.json() : Promise.reject(new Error("Could not load voices")));
 const loadAiStatus = () => fetch("/api/ai/status").then(r => r.ok ? r.json() : { available: false, model_ready: false, model: "qwen3.5:9b" }).catch(() => ({ available: false, model_ready: false, model: "qwen3.5:9b" }));
@@ -460,8 +845,16 @@ async function refreshBackgrounds(selectName = null) {
   }
 }
 
-async function setupVoiceAndVideo(p) {
-  refreshBackgrounds();
+async function setupVoiceAndVideo(p, preset = null) {
+  refreshBackgrounds(preset?.background || null);
+
+  if (preset) {
+    if (preset.theme && $("vidTheme")) $("vidTheme").value = preset.theme;
+    if (preset.include_ancestors != null && $("vidAncestors")) {
+      $("vidAncestors").checked = !!preset.include_ancestors;
+      renderReplyOrderQueue();
+    }
+  }
 
   // Check local Ollama Qwen3.5-9B availability
   loadAiStatus().then(ai => {
@@ -470,7 +863,7 @@ async function setupVoiceAndVideo(p) {
     const prevBtn = $("previewAiBtn");
     if (!cb || !badge) return;
     if (ai.model_ready) {
-      cb.checked = true;
+      cb.checked = preset?.use_ai != null ? !!preset.use_ai : true;
       cb.disabled = false;
       badge.textContent = `${ai.model} ✓`;
       badge.className = "pill ok";
@@ -504,13 +897,18 @@ async function setupVoiceAndVideo(p) {
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || r.statusText);
       const items = d.items || [];
-      $("vidStatus").textContent = `Normalized ${items.length} segment(s) with ${d.model}.`;
-      $("aiPreview").innerHTML = items.map(it => `
+      $("vidStatus").textContent = `Normalized ${items.length} segment(s) with ${d.model} (in exact playback order).`;
+      let replyIdx = 0;
+      const totalReplies = items.filter(it => it.kind === "reply").length;
+      $("aiPreview").innerHTML = items.map(it => {
+        const label = it.kind === "post" ? "Post" : `Comment ${++replyIdx}/${totalReplies}`;
+        return `
         <div class="ai-row">
-          <div class="ai-head"><span>${it.kind === "post" ? "Post" : "Comment"} · @${esc(it.author)}</span><span class="pill">${it.elapsed_s}s</span></div>
+          <div class="ai-head"><span>${label} · @${esc(it.author)}</span><span class="pill">${it.elapsed_s}s</span></div>
           <div class="ai-raw">Gốc: ${esc(it.raw)}</div>
           <div class="ai-out">Đọc TTS: ${esc(it.normalized)}</div>
-        </div>`).join("");
+        </div>`;
+      }).join("");
     } catch (e) {
       $("vidStatus").className = "status err";
       $("vidStatus").textContent = e.message;
@@ -590,13 +988,19 @@ async function setupVoiceAndVideo(p) {
     `<optgroup label="Editors' picks">${v.voices.filter(x => x.featured).map(x => opt(x, def)).join("")}</optgroup>`
     + `<optgroup label="More voices">${v.voices.filter(x => !x.featured).map(x => opt(x, def)).join("")}</optgroup>`;
 
-  $("voice").innerHTML = voiceOptionsHtml(v.default);
-  $("vidVoice").innerHTML = voiceOptionsHtml(v.default);
-  $("vidCommentVoice").innerHTML = `<option value="" selected>Same as post voice</option>` + voiceOptionsHtml("");
+  const defaultVoice = (preset?.voice && byName[preset.voice]) ? preset.voice : v.default;
+  const commentVoicePreset = (preset?.comment_voice && preset.comment_voice !== defaultVoice && byName[preset.comment_voice])
+    ? preset.comment_voice
+    : "";
 
-  if (v.default_pace != null) {
+  $("voice").innerHTML = voiceOptionsHtml(defaultVoice);
+  $("vidVoice").innerHTML = voiceOptionsHtml(defaultVoice);
+  $("vidCommentVoice").innerHTML = `<option value=""${commentVoicePreset === "" ? " selected" : ""}>Same as post voice</option>` + voiceOptionsHtml(commentVoicePreset);
+
+  const desiredPace = preset?.pace != null ? preset.pace : v.default_pace;
+  if (desiredPace != null) {
     for (const selId of ["pace", "vidPace"]) {
-      const match = [...$(selId).options].find(o => Number(o.value) === Number(v.default_pace));
+      const match = [...$(selId).options].find(o => Number(o.value) === Number(desiredPace));
       if (match) match.selected = true;
     }
   }
@@ -632,14 +1036,8 @@ async function setupVoiceAndVideo(p) {
       });
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || r.statusText);
-      $("vidStatus").textContent = `Done! Generated ${d.duration}s vertical video (${d.width}×${d.height}).`;
-      const timeline = (d.segments || []).map(s => {
-        const snippet = (s.text || "(media)").replace(/\s+/g, " ").slice(0, 75);
-        const spoken = s.spoken_text && s.spoken_text !== s.text
-          ? `<span class="spoken">TTS: ${esc(s.spoken_text.slice(0, 120))}${s.spoken_text.length > 120 ? "…" : ""}</span>`
-          : "";
-        return `<li><span class="ts">${fmtSec(s.start)}–${fmtSec(s.end)}</span><strong>@${esc(s.author)}</strong>: ${esc(snippet)}${s.text.length > 75 ? "…" : ""}${spoken}</li>`;
-      }).join("");
+      $("vidStatus").textContent = `Done! Generated ${d.duration}s vertical video (${d.width}×${d.height}) and saved to History.`;
+      const timeline = renderSegmentsHtml(d.segments || []);
       const voiceSummary = d.voice === d.comment_voice ? d.voice : `${d.voice} / comments: ${d.comment_voice}`;
       const block = document.createElement("div");
       block.className = "video-card";
@@ -649,10 +1047,14 @@ async function setupVoiceAndVideo(p) {
           <h3>${esc(d.filename)}</h3>
           <p class="meta-line">${d.duration}s · ${d.width}×${d.height} · ${esc(voiceSummary)} (${d.pace}x) · ${esc(d.theme)} card · bg: ${esc(d.background)}</p>
           <ul class="timeline">${timeline}</ul>
-          <a class="dl-btn" href="${esc(d.url)}" download="${esc(d.filename)}">⬇ Download MP4</a>
+          <div class="row" style="margin:0">
+            <a class="dl-btn" href="${esc(d.url)}" download="${esc(d.filename)}">⬇ Download MP4</a>
+            <button type="button" class="secondary sm" onclick="switchTab('history')">View in History →</button>
+          </div>
         </div>`;
       $("videos").prepend(block);
       block.querySelector("video")?.play().catch(() => {});
+      refreshHistoryBadge();
     } catch (e) {
       $("vidStatus").className = "status err";
       $("vidStatus").textContent = e.message;
@@ -674,6 +1076,7 @@ async function setupVoiceAndVideo(p) {
     if (!r.ok) { row.lastElementChild.outerHTML = `<div class="err">${esc(d.detail || r.statusText)}</div>`; return; }
     row.lastElementChild.textContent = `${d.seconds}s · ${d.pace}x`;
     row.insertAdjacentHTML("beforeend", `<audio controls preload="auto" src="${esc(d.url)}?t=${Date.now()}"></audio>`);
+    refreshHistoryBadge();
     return row.querySelector("audio");
   };
   $("speak").onclick = async () => { busyAudio(true); try { (await say($("voice").value))?.play(); } finally { busyAudio(false); } };
@@ -683,8 +1086,289 @@ async function setupVoiceAndVideo(p) {
   };
 }
 
+function renderSegmentsHtml(segments) {
+  return (segments || []).map(s => {
+    const snippet = (s.text || "(media)").replace(/\s+/g, " ").slice(0, 75);
+    const spoken = s.spoken_text && s.spoken_text !== s.text
+      ? `<span class="spoken">TTS: ${esc(s.spoken_text.slice(0, 120))}${s.spoken_text.length > 120 ? "…" : ""}</span>`
+      : "";
+    return `<li><span class="ts">${fmtSec(s.start)}–${fmtSec(s.end)}</span><strong>@${esc(s.author)}</strong>: ${esc(snippet)}${(s.text || "").length > 75 ? "…" : ""}${spoken}</li>`;
+  }).join("");
+}
+
+/* ==================== HISTORY VIEW ==================== */
+let histState = {
+  kind: "all",
+  q: "",
+  offset: 0,
+  limit: 20,
+  total: 0,
+  items: [],
+};
+
+function updateHistoryCounts(counts) {
+  if (!counts) return;
+  $("historyBadge").textContent = String(counts.all ?? 0);
+  $("histFilterAll").textContent = `All (${counts.all ?? 0})`;
+  $("histFilterVideo").textContent = `Videos (${counts.video ?? 0})`;
+  $("histFilterAudio").textContent = `Audio (${counts.audio ?? 0})`;
+}
+
+async function refreshHistoryBadge() {
+  try {
+    const r = await fetch("/api/history?limit=1");
+    if (!r.ok) return;
+    const d = await r.json();
+    updateHistoryCounts(d.counts);
+  } catch (_) {}
+}
+
+async function loadHistory({ reset = false } = {}) {
+  if (reset) {
+    histState.offset = 0;
+    histState.items = [];
+  }
+  $("histStatus").className = "status";
+  $("histStatus").textContent = "Loading clip history…";
+  try {
+    const params = new URLSearchParams({
+      kind: histState.kind,
+      limit: String(histState.limit),
+      offset: String(histState.offset),
+    });
+    if (histState.q.trim()) params.set("q", histState.q.trim());
+    const r = await fetch(`/api/history?${params.toString()}`);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.statusText);
+
+    updateHistoryCounts(d.counts);
+    histState.total = d.total ?? 0;
+    histState.items = reset ? (d.items || []) : [...histState.items, ...(d.items || [])];
+    histState.offset = histState.items.length;
+
+    $("histTotalPill").textContent = `${histState.total} clip${histState.total === 1 ? "" : "s"}`;
+    $("histDbNote").textContent = d.db_path ? `SQLite: ${d.db_path}` : "";
+    $("histStatus").textContent = "";
+    renderHistoryList();
+  } catch (e) {
+    $("histStatus").className = "status err";
+    $("histStatus").textContent = e.message;
+  }
+}
+
+function renderHistoryCard(item) {
+  const isVideo = item.kind === "video";
+  const authorLabel = item.author ? `@${item.author}` : item.shortcode;
+  const sizePart = item.size_mb != null ? `${item.size_mb} MB` : "";
+  const voiceSummary = isVideo
+    ? (item.voice && item.comment_voice && item.voice !== item.comment_voice
+        ? `${item.voice} / comments: ${item.comment_voice}`
+        : (item.voice || "—"))
+    : (item.voice || "—");
+  const nComments = (item.reply_shortcodes || []).length;
+  const segments = item.segments || [];
+
+  const metaBits = [
+    item.duration ? `${item.duration}s` : null,
+    isVideo && item.width && item.height ? `${item.width}×${item.height}` : null,
+    sizePart || null,
+    voiceSummary !== "—" ? `${voiceSummary} (${item.pace}x)` : null,
+    isVideo && item.theme ? `${item.theme} card` : null,
+    isVideo && item.background ? `bg: ${item.background}` : null,
+    isVideo && nComments ? `${nComments} comment${nComments === 1 ? "" : "s"}` : null,
+  ].filter(Boolean).join(" · ");
+
+  const badges = [
+    `<span class="pill ${isVideo ? "brand" : ""}">${isVideo ? "VIDEO" : "AUDIO"}</span>`,
+    item.shortcode ? `<span class="pill">${esc(item.shortcode)}</span>` : "",
+    item.use_ai ? `<span class="pill ok">AI${item.ai_model ? ` · ${esc(item.ai_model)}` : ""}</span>` : "",
+    item.include_ancestors ? `<span class="pill">Thread</span>` : "",
+    !item.file_exists ? `<span class="pill warn">File missing</span>` : "",
+  ].filter(Boolean).join("");
+
+  const actionsHtml = `
+    <div class="hist-actions" data-actions-for="${item.id}">
+      ${item.file_exists ? `<a class="dl-btn" href="${esc(item.url)}" download="${esc(item.filename)}">⬇ Download ${isVideo ? "MP4" : "WAV"}</a>` : ""}
+      ${item.post_available ? `<button type="button" class="secondary sm" data-load-post="${item.id}">↩ Load in Studio</button>` : ""}
+      <button type="button" class="danger-btn sm" data-ask-del="${item.id}">🗑 Delete</button>
+    </div>`;
+
+  if (!isVideo) {
+    return `
+      <article class="hist-card" data-hist-id="${item.id}">
+        <div class="hist-audio-row">
+          <div class="hist-top">
+            <div class="hist-badges">
+              <strong>${esc(authorLabel)}</strong>
+              ${badges}
+            </div>
+            <div class="row" style="margin:0; gap:10px">
+              <span class="author-sub">${esc(fmtIsoDate(item.created_at))}</span>
+              ${item.post_url ? `<a class="open-link" href="${esc(item.post_url)}" target="_blank">Threads ↗</a>` : ""}
+            </div>
+          </div>
+          ${item.post_text ? `<div class="hist-excerpt">${esc(item.post_text)}</div>` : ""}
+          <p class="meta-line" style="margin:0">${esc(item.filename)}${metaBits ? ` · ${esc(metaBits)}` : ""}</p>
+          ${item.file_exists
+            ? `<audio controls preload="none" src="${esc(item.url)}"></audio>`
+            : `<p class="status err" style="margin:0">Audio file is no longer on disk.</p>`}
+          ${actionsHtml}
+        </div>
+      </article>`;
+  }
+
+  const timelineHtml = segments.length
+    ? `<details class="hist-details">
+         <summary>Timeline &amp; comment order (${segments.length} scene${segments.length === 1 ? "" : "s"})</summary>
+         <ul class="timeline">${renderSegmentsHtml(segments)}</ul>
+       </details>`
+    : "";
+
+  return `
+    <article class="hist-card" data-hist-id="${item.id}">
+      <div class="video-card">
+        ${item.file_exists
+          ? `<video controls playsinline preload="metadata" src="${esc(item.url)}"></video>`
+          : `<div class="video-missing"><strong>File not found</strong><span>${esc(item.filename)}</span></div>`}
+        <div class="video-meta">
+          <div class="hist-top">
+            <div class="hist-badges">
+              <strong>${esc(authorLabel)}</strong>
+              ${badges}
+            </div>
+            ${item.post_url ? `<a class="open-link" href="${esc(item.post_url)}" target="_blank">Threads ↗</a>` : ""}
+          </div>
+          <h3>${esc(item.filename)}</h3>
+          <p class="author-sub" style="margin:0 0 6px">${esc(fmtIsoDate(item.created_at))}</p>
+          ${item.post_text ? `<div class="hist-excerpt">${esc(item.post_text)}</div>` : ""}
+          <p class="meta-line">${esc(metaBits)}</p>
+          ${timelineHtml}
+          ${actionsHtml}
+        </div>
+      </div>
+    </article>`;
+}
+
+function renderHistoryList() {
+  const listEl = $("histList");
+  const moreWrap = $("histMoreWrap");
+  if (!histState.items.length) {
+    listEl.innerHTML = `<div class="card hist-empty">No clips found yet. Generate a video or voice clip in the <strong>Studio</strong> tab and it will be saved here automatically.</div>`;
+    moreWrap.classList.add("hidden");
+    return;
+  }
+
+  listEl.innerHTML = histState.items.map(renderHistoryCard).join("");
+  moreWrap.classList.toggle("hidden", histState.items.length >= histState.total);
+
+  const byId = new Map(histState.items.map(it => [String(it.id), it]));
+
+  listEl.querySelectorAll("[data-load-post]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const item = byId.get(btn.dataset.loadPost);
+      if (!item) return;
+      openSavedPostInStudio(item.shortcode, {
+        reply_shortcodes: item.reply_shortcodes || [],
+        voice: item.voice || null,
+        comment_voice: item.comment_voice || null,
+        pace: item.pace,
+        theme: item.theme || "light",
+        background: item.background || null,
+        include_ancestors: !!item.include_ancestors,
+        use_ai: !!item.use_ai,
+      });
+    });
+  });
+
+  listEl.querySelectorAll("[data-ask-del]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.askDel;
+      const item = byId.get(id);
+      const wrap = btn.parentElement;
+      if (!wrap || wrap.querySelector(".del-confirm")) return;
+      btn.classList.add("hidden");
+      const box = document.createElement("span");
+      box.className = "del-confirm";
+      box.innerHTML = `
+        <button type="button" class="secondary xs" data-del-mode="db">Remove entry</button>
+        ${item?.file_exists ? `<button type="button" class="danger-btn xs" data-del-mode="file">Delete entry + file</button>` : ""}
+        <button type="button" class="secondary xs" data-del-mode="cancel">Cancel</button>`;
+      wrap.appendChild(box);
+      box.querySelectorAll("[data-del-mode]").forEach(b => {
+        b.addEventListener("click", async () => {
+          const mode = b.dataset.delMode;
+          if (mode === "cancel") {
+            box.remove();
+            btn.classList.remove("hidden");
+            return;
+          }
+          await deleteHistoryEntry(Number(id), mode === "file");
+        });
+      });
+    });
+  });
+}
+
+async function deleteHistoryEntry(id, deleteFile) {
+  try {
+    const r = await fetch(`/api/history/${id}?delete_file=${deleteFile ? "true" : "false"}`, { method: "DELETE" });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.statusText);
+    updateHistoryCounts(d.counts);
+    histState.items = histState.items.filter(it => it.id !== id);
+    histState.total = Math.max(0, histState.total - 1);
+    histState.offset = histState.items.length;
+    $("histTotalPill").textContent = `${histState.total} clip${histState.total === 1 ? "" : "s"}`;
+    renderHistoryList();
+  } catch (e) {
+    $("histStatus").className = "status err";
+    $("histStatus").textContent = e.message;
+  }
+}
+
+// History toolbar bindings
+document.querySelectorAll("[data-hist-kind]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    histState.kind = btn.dataset.histKind;
+    document.querySelectorAll("[data-hist-kind]").forEach(b => b.classList.toggle("active", b === btn));
+    loadHistory({ reset: true });
+  });
+});
+
+let histSearchTimer = null;
+$("histSearch").addEventListener("input", e => {
+  histState.q = e.target.value;
+  clearTimeout(histSearchTimer);
+  histSearchTimer = setTimeout(() => loadHistory({ reset: true }), 220);
+});
+
+$("histRefreshBtn").onclick = () => loadHistory({ reset: true });
+$("histMoreBtn").onclick = () => loadHistory({ reset: false });
+$("histSyncBtn").onclick = async () => {
+  const btn = $("histSyncBtn");
+  btn.disabled = true;
+  $("histStatus").className = "status";
+  $("histStatus").textContent = "Scanning output folder for untracked videos…";
+  try {
+    const r = await fetch("/api/history/sync", { method: "POST" });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.detail || r.statusText);
+    await loadHistory({ reset: true });
+    $("histStatus").textContent = d.added > 0 ? `Imported ${d.added} clip(s) from disk.` : "History is already up to date.";
+  } catch (e) {
+    $("histStatus").className = "status err";
+    $("histStatus").textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+/* ==================== FORM & INIT ==================== */
 $("f").onsubmit = e => { e.preventDefault(); extract($("url").value.trim()); };
 $("url").addEventListener("paste", () => setTimeout(() => { const v = $("url").value.trim(); if (/threads\.(com|net)\//i.test(v)) extract(v); }, 0));
+
+// Load clip count badge on startup
+refreshHistoryBadge();
 </script>
 </body>
 </html>

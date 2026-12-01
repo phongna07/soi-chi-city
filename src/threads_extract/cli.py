@@ -9,11 +9,39 @@ import sys
 from pathlib import Path
 
 from .fetcher import ThreadsFetcher
+from .history import HistoryStore
 from .normalizer import DEFAULT_AI_MODEL, AINormalizerError, normalize_text_ai_detailed
 from .parser import InvalidThreadsUrl, PostNotFound, ThreadPost
 from .saver import save_post
 from .tts import DEFAULT_PACE, DEFAULT_VOICE, SAMPLE_VOICES, Narrator, prepare_text, validate_pace
 from .video import generate_video
+
+
+def resolve_comment_order(replies: list[dict], spec: str) -> list[str]:
+    """Parse a comma-separated list of 1-based comment numbers or shortcodes into ordered reply shortcodes."""
+    tokens = [tok.strip() for tok in spec.split(",") if tok.strip()]
+    if not tokens:
+        return []
+    by_code = {str(r.get("shortcode")): str(r.get("shortcode")) for r in replies if r.get("shortcode")}
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        code: str | None = None
+        if tok.isdigit():
+            idx = int(tok)
+            if 1 <= idx <= len(replies):
+                raw_code = replies[idx - 1].get("shortcode")
+                code = str(raw_code) if raw_code else None
+            else:
+                raise ValueError(f"Comment #{idx} is out of range (only {len(replies)} comment(s) extracted).")
+        elif tok in by_code:
+            code = by_code[tok]
+        else:
+            raise ValueError(f"Unknown comment selector {tok!r}: use 1-based numbers (e.g. 3,1,2) or reply shortcodes.")
+        if code and code not in seen:
+            seen.add(code)
+            ordered.append(code)
+    return ordered
 
 
 def _fmt_counts(post: ThreadPost) -> str:
@@ -67,13 +95,27 @@ def _print_post(post: ThreadPost, folder: Path | None) -> None:
 
 
 def _speak(narrator: Narrator, post: ThreadPost, folder: Path, voices: list[str], whole_thread: bool,
-           pace: float = DEFAULT_PACE, use_ai: bool = False, ai_model: str | None = None) -> None:
+           pace: float = DEFAULT_PACE, use_ai: bool = False, ai_model: str | None = None,
+           history: HistoryStore | None = None) -> None:
     print(f"Reading aloud with {len(voices)} voice(s) at {pace:g}x"
           + (f" [AI: {ai_model or DEFAULT_AI_MODEL}]" if use_ai else "") + "…"
           + (" (loading the voice model first)" if narrator._tts is None else ""))
+    meta = post.to_dict()
     for name, path, seconds in narrator.read_post(
         post, folder, voices, include_thread=whole_thread, pace=pace, use_ai=use_ai, ai_model=ai_model
     ):
+        if history is not None:
+            history.record_audio(
+                meta=meta,
+                path=path,
+                url=f"/output/{post.shortcode}/voices/{path.name}",
+                voice=name,
+                pace=pace,
+                duration=seconds,
+                include_ancestors=whole_thread,
+                use_ai=use_ai,
+                ai_model=ai_model,
+            )
         print(f"  {name:<16} {seconds:5.1f}s  {path.resolve()}")
 
 
@@ -103,9 +145,11 @@ def _preview_normalize(post: ThreadPost, max_comments: int, ai_model: str | None
 async def _run(urls: list[str], out: Path, download: bool, as_json: bool, ancestors: bool = True,
                narrator: Narrator | None = None, voices: list[str] | None = None, whole_thread: bool = False,
                pace: float = DEFAULT_PACE, make_video: bool = False, comments: int = 0,
+               comment_order: str | None = None,
                comment_voice: str | None = None, bg: str | None = None, theme: str = "light",
                use_ai: bool = False, ai_model: str | None = None, preview_normalize: bool = False) -> int:
     failures = 0
+    history = HistoryStore(out / "history.db") if (make_video or (narrator and voices)) else None
     async with ThreadsFetcher() as fetcher:
 
         async def handle(url: str) -> None:
@@ -122,13 +166,18 @@ async def _run(urls: list[str], out: Path, download: bool, as_json: bool, ancest
                     await asyncio.to_thread(_preview_normalize, post, comments, ai_model)
                 if narrator and voices and not make_video:
                     await asyncio.to_thread(
-                        _speak, narrator, post, folder or out / post.shortcode, voices, whole_thread, pace, use_ai, ai_model
+                        _speak, narrator, post, folder or out / post.shortcode, voices, whole_thread, pace, use_ai, ai_model, history
                     )
                 if make_video and narrator and folder is not None:
                     meta = json.loads((folder / "post.json").read_text(encoding="utf-8"))
                     chosen_voice = voices[0] if voices else None
+                    ordered_codes: list[str] | None = None
+                    if comment_order:
+                        ordered_codes = resolve_comment_order(list(meta.get("replies") or []), comment_order)
+                    n_comments = len(ordered_codes) if ordered_codes is not None else comments
                     print(f"Generating 9:16 video ({theme} card, {pace:g}x pace"
-                          + (f", +{comments} comment(s)" if comments else "")
+                          + (f", +{n_comments} comment(s)" if n_comments else "")
+                          + (f", order={comment_order}" if comment_order else "")
                           + (f", AI={ai_model or DEFAULT_AI_MODEL}" if use_ai else "") + ")…")
                     res = await generate_video(
                         meta,
@@ -140,11 +189,21 @@ async def _run(urls: list[str], out: Path, download: bool, as_json: bool, ancest
                         use_ai=use_ai,
                         ai_model=ai_model,
                         include_ancestors=whole_thread,
-                        max_replies=comments,
+                        reply_shortcodes=ordered_codes,
+                        max_replies=comments if ordered_codes is None else 0,
                         background=bg,
                         theme=theme,  # type: ignore[arg-type]
                         browser=fetcher._browser,
                     )
+                    if history is not None:
+                        history.record_video(
+                            meta=meta,
+                            result=res,
+                            include_ancestors=whole_thread,
+                            reply_shortcodes=ordered_codes,
+                            use_ai=use_ai,
+                            ai_model=ai_model,
+                        )
                     print(f"  Video ({res.duration:.1f}s, bg={res.background}): {res.path.resolve()}")
             except (InvalidThreadsUrl, PostNotFound, AINormalizerError, ValueError, FileNotFoundError, RuntimeError) as e:
                 failures += 1
@@ -194,12 +253,16 @@ def main() -> None:
                      help="Generate a 9:16 vertical MP4 video with Minecraft gameplay + Threads UI card + voice")
     vid.add_argument("--comments", type=int, default=0, metavar="N",
                      help="Include up to N top comments/replies after the post in the video (default: 0)")
+    vid.add_argument("--comment-order", default=None, metavar="LIST",
+                     help="Comma-separated 1-based comment numbers or shortcodes in exact playback order, e.g. 3,1,2")
     vid.add_argument("--comment-voice", default=None, metavar="NAME",
                      help="Optional separate voice for reading comments in --video")
     vid.add_argument("--bg", default=None, metavar="PATH_OR_NAME",
                      help="Minecraft background video path, filename in assets/backgrounds/, or 'random'")
     vid.add_argument("--theme", choices=["light", "dark"], default="light",
                      help="Threads card theme in --video (default: light)")
+    vid.add_argument("--history", nargs="?", const=20, type=int, metavar="N",
+                     help="Show the N most recent generated clips saved in SQLite history (default: 20) and exit")
 
     ai = p.add_argument_group("AI text normalization (Ollama / Qwen3.5-9B)")
     ai.add_argument("--ai", action="store_true",
@@ -210,6 +273,22 @@ def main() -> None:
                     help="Print before/after AI normalization preview for the post and its comments")
 
     args = p.parse_args()
+
+    if args.history is not None:
+        store = HistoryStore(args.out / "history.db")
+        records, total = store.list_clips(limit=max(1, args.history))
+        if not records:
+            print(f"No clips in history ({store.db_path}).")
+            return
+        print(f"Clip history ({len(records)} of {total}) — {store.db_path}\n")
+        for r in records:
+            kind_tag = "VID" if r.kind == "video" else "AUD"
+            author = f"@{r.author}" if r.author else r.shortcode
+            snippet = (r.post_text or "").replace("\n", " ")[:60]
+            print(f"#{r.id:<4} [{kind_tag}] {r.created_at}  {r.duration:5.1f}s  {author:<18}  {r.filename}")
+            if snippet:
+                print(f"       {snippet}")
+        return
 
     if args.list_voices:
         narrator = Narrator()
@@ -225,7 +304,9 @@ def main() -> None:
     except ValueError as e:
         p.error(str(e))
 
-    wants_video = bool(args.video or (args.comments > 0 and not args.normalize) or args.comment_voice or args.bg)
+    wants_video = bool(
+        args.video or args.comment_order or (args.comments > 0 and not args.normalize) or args.comment_voice or args.bg
+    )
     wants_tts = bool(wants_video or args.voice or args.voice_samples or args.read_thread or args.pace is not None)
     narrator = Narrator() if wants_tts else None
     voices: list[str] = []
@@ -257,6 +338,7 @@ def main() -> None:
             pace,
             make_video=wants_video,
             comments=max(0, args.comments),
+            comment_order=args.comment_order,
             comment_voice=comment_voice,
             bg=args.bg,
             theme=args.theme,
