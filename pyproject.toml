@@ -1,0 +1,36 @@
+[project]
+name = "threads-extract"
+version = "0.1.0"
+description = "Extract text and images from public Threads posts"
+readme = "README.md"
+authors = [
+    { name = "phongna07", email = "phongna.dev@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.0",
+    "httpx>=0.29.0",
+    "playwright>=1.65.2",
+    "uvicorn[standard]>=0.55.0",
+    "vieneu>=3.8.5",
+]
+
+[project.scripts]
+threads-extract = "threads_extract:main"
+threads-extract-web = "threads_extract.web:main"
+
+[build-system]
+requires = ["uv_build>=0.12.3,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_default_fixture_loop_scope = "function"
+markers = ["live: hits threads.com over the network (run with -m live)"]
+addopts = "-m 'not live'"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]

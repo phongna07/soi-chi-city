@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "web", "runtimeExecutable": "uv", "runtimeArgs": ["run", "threads-extract-web"], "port": 8000 },
+    { "name": "web-8001", "runtimeExecutable": "uv", "runtimeArgs": ["run", "--no-sync", "python", "-c", "from threads_extract.web import main; main()"], "env": { "PORT": "8001", "PYTHONIOENCODING": "utf-8" }, "port": 8001 }
+  ]
+}

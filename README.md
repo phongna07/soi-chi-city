@@ -1,0 +1,95 @@
+# threads-extract
+
+Paste a Threads post link, get its text and images.
+
+Threads renders posts with JavaScript, so a plain HTTP request returns an empty page. This tool opens the
+post in headless Chromium (Playwright) as a normal logged-out visitor, reads the post JSON that the page
+embeds, and saves the caption plus the highest-resolution version of every image (carousels and videos too).
+
+## Setup (once)
+
+```powershell
+uv sync
+uv run playwright install chromium
+```
+
+## Use
+
+Web page: paste a link and it extracts immediately.
+
+```powershell
+uv run threads-extract-web
+```
+
+Then open http://127.0.0.1:8000.
+
+Command line:
+
+```powershell
+uv run threads-extract https://www.threads.com/@zuck/post/C27tpcvx77t
+uv run threads-extract              # interactive: paste links one per line
+uv run threads-extract URL --json --no-download
+uv run threads-extract URL --no-ancestors   # for a reply, skip the posts above it
+```
+
+Output goes to `output/<shortcode>/`: `post.txt`, `post.json` (author, text, media URLs and sizes), and
+`01.webp`, `02.jpg`, … in post order.
+
+Replies: if the link points at a comment (at any nesting depth), every post above it is fetched too, from
+the thread's root down to the comment's direct parent. They appear in `post.json` under `ancestors` (root
+first), in `thread.txt` as the whole conversation, and their media is saved as `a1-01.jpg`, `a2-01.jpg`, …
+(`a1` is the root). Threads embeds a reply's ancestors in its page; if a deep thread leaves some out, the
+missing parent's own page is loaded (up to 50 ancestors). If a parent was deleted or is private, the chain
+stops there and `ancestors_complete` is `false`.
+
+## Read aloud (VieNeu-TTS)
+
+Posts can be read aloud in Vietnamese with [VieNeu-TTS](https://github.com/pnnbao97/VieNeu-TTS) (v3 Turbo,
+48 kHz). It runs on the CPU, so no GPU is needed. The first use downloads the model and takes about 10 s to load.
+After that, a sentence takes about a second. Default voice is **Trúc Ly** at **1.1x** pace.
+
+```powershell
+uv run threads-extract --list-voices                       # 25 preset voices: gender · region · style
+uv run threads-extract URL --voice                         # read the post with the default voice (Trúc Ly, 1.1x)
+uv run threads-extract URL --voice "Hải Đăng" --pace 1.0   # pick another voice or pace
+uv run threads-extract URL --voice-samples                 # same post, 11 varied voices, to compare
+uv run threads-extract URL --voice-samples all             # every preset voice
+uv run threads-extract URL --voice-samples --read-thread   # for a reply: read root post → reply
+```
+
+Audio goes to `output/<shortcode>/voices/<voice>.wav` (`thread-<voice>.wav` with `--read-thread`). In the
+web page, each extracted post has a voice picker, pace selector (default `1.1x`), **Read aloud** and **Compare
+voices** buttons, and a player for each clip.
+
+Before reading, the text is tidied: links and emoticons like `:)))` are dropped, line breaks become sentence
+breaks, and common teen-code is expanded (`t` → tao, `r` → rồi, `nma` → nhưng mà, `k`/`ko` → không,
+`đc` → được, …). Swear abbreviations are read letter by letter (`vl` → "vê lờ"). The list is `SLANG` in
+`tts.py`. Pass `expand_slang=False` to `Narrator.synthesize` to read the raw text.
+
+From Python:
+
+```python
+from threads_extract import fetch_post
+post = await fetch_post("https://www.threads.net/@user/post/CODE")
+post.text, [m.url for m in post.images]
+[(a.author, a.text) for a in post.ancestors]   # reply chain above it, root first
+```
+
+Accepted links: `threads.com` or `threads.net`, `/@user/post/CODE`, `/t/CODE`, or share links
+`/share/ID` (from the app's Share button), with or without query strings. Share links are resolved by
+following Threads' HTTP redirect, with a headless-browser fallback if that ever stops working.
+
+## Tests
+
+```powershell
+uv run pytest            # offline parser tests
+uv run pytest -m live    # hits threads.com
+```
+
+## Limits
+
+- Public posts only; private or deleted posts return "not found".
+- Read-aloud: the teen-code list picks one reading for ambiguous abbreviations (`t` → tao, not tôi;
+  `th` → thằng), so some posts will read slightly off.
+- Extracts the post at the link and the posts above it, not the replies below it.
+- Relies on Threads' page structure; if Meta changes it, `parser.py` is the place to adjust.
