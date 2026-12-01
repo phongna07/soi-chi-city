@@ -9,9 +9,10 @@ import sys
 from pathlib import Path
 
 from .fetcher import ThreadsFetcher
+from .normalizer import DEFAULT_AI_MODEL, AINormalizerError, normalize_text_ai_detailed
 from .parser import InvalidThreadsUrl, PostNotFound, ThreadPost
 from .saver import save_post
-from .tts import DEFAULT_PACE, DEFAULT_VOICE, SAMPLE_VOICES, Narrator, validate_pace
+from .tts import DEFAULT_PACE, DEFAULT_VOICE, SAMPLE_VOICES, Narrator, prepare_text, validate_pace
 from .video import generate_video
 
 
@@ -66,17 +67,44 @@ def _print_post(post: ThreadPost, folder: Path | None) -> None:
 
 
 def _speak(narrator: Narrator, post: ThreadPost, folder: Path, voices: list[str], whole_thread: bool,
-           pace: float = DEFAULT_PACE) -> None:
-    print(f"Reading aloud with {len(voices)} voice(s) at {pace:g}x…"
+           pace: float = DEFAULT_PACE, use_ai: bool = False, ai_model: str | None = None) -> None:
+    print(f"Reading aloud with {len(voices)} voice(s) at {pace:g}x"
+          + (f" [AI: {ai_model or DEFAULT_AI_MODEL}]" if use_ai else "") + "…"
           + (" (loading the voice model first)" if narrator._tts is None else ""))
-    for name, path, seconds in narrator.read_post(post, folder, voices, include_thread=whole_thread, pace=pace):
+    for name, path, seconds in narrator.read_post(
+        post, folder, voices, include_thread=whole_thread, pace=pace, use_ai=use_ai, ai_model=ai_model
+    ):
         print(f"  {name:<16} {seconds:5.1f}s  {path.resolve()}")
+
+
+def _preview_normalize(post: ThreadPost, max_comments: int, ai_model: str | None) -> None:
+    import httpx
+
+    model_name = ai_model or DEFAULT_AI_MODEL
+    print(f"\nAI Normalization Preview (Ollama: {model_name}):")
+    with httpx.Client() as client:
+        if post.text.strip():
+            res = normalize_text_ai_detailed(post.text, model=model_name, client=client)
+            print(f"\n[POST] @{post.author} ({res.elapsed_s:.2f}s)")
+            print(f"  RAW  : {post.text}")
+            print(f"  REGEX: {prepare_text(post.text)}")
+            print(f"  AI   : {res.normalized}")
+        replies = post.replies[:max_comments] if max_comments > 0 else post.replies
+        for idx, rep in enumerate(replies, 1):
+            if not rep.text.strip():
+                continue
+            res = normalize_text_ai_detailed(rep.text, context=post.text or None, model=model_name, client=client)
+            print(f"\n[COMMENT {idx}/{len(replies)}] @{rep.author} ({res.elapsed_s:.2f}s)")
+            print(f"  RAW  : {rep.text}")
+            print(f"  REGEX: {prepare_text(rep.text)}")
+            print(f"  AI   : {res.normalized}")
 
 
 async def _run(urls: list[str], out: Path, download: bool, as_json: bool, ancestors: bool = True,
                narrator: Narrator | None = None, voices: list[str] | None = None, whole_thread: bool = False,
                pace: float = DEFAULT_PACE, make_video: bool = False, comments: int = 0,
-               comment_voice: str | None = None, bg: str | None = None, theme: str = "light") -> int:
+               comment_voice: str | None = None, bg: str | None = None, theme: str = "light",
+               use_ai: bool = False, ai_model: str | None = None, preview_normalize: bool = False) -> int:
     failures = 0
     async with ThreadsFetcher() as fetcher:
 
@@ -90,13 +118,18 @@ async def _run(urls: list[str], out: Path, download: bool, as_json: bool, ancest
                     print(json.dumps(post.to_dict(), ensure_ascii=False, indent=2))
                 else:
                     _print_post(post, folder)
+                if preview_normalize:
+                    await asyncio.to_thread(_preview_normalize, post, comments, ai_model)
                 if narrator and voices and not make_video:
-                    await asyncio.to_thread(_speak, narrator, post, folder or out / post.shortcode, voices, whole_thread, pace)
+                    await asyncio.to_thread(
+                        _speak, narrator, post, folder or out / post.shortcode, voices, whole_thread, pace, use_ai, ai_model
+                    )
                 if make_video and narrator and folder is not None:
                     meta = json.loads((folder / "post.json").read_text(encoding="utf-8"))
                     chosen_voice = voices[0] if voices else None
                     print(f"Generating 9:16 video ({theme} card, {pace:g}x pace"
-                          + (f", +{comments} comment(s)" if comments else "") + ")…")
+                          + (f", +{comments} comment(s)" if comments else "")
+                          + (f", AI={ai_model or DEFAULT_AI_MODEL}" if use_ai else "") + ")…")
                     res = await generate_video(
                         meta,
                         folder,
@@ -104,6 +137,8 @@ async def _run(urls: list[str], out: Path, download: bool, as_json: bool, ancest
                         voice=chosen_voice,
                         comment_voice=comment_voice,
                         pace=pace,
+                        use_ai=use_ai,
+                        ai_model=ai_model,
                         include_ancestors=whole_thread,
                         max_replies=comments,
                         background=bg,
@@ -111,7 +146,7 @@ async def _run(urls: list[str], out: Path, download: bool, as_json: bool, ancest
                         browser=fetcher._browser,
                     )
                     print(f"  Video ({res.duration:.1f}s, bg={res.background}): {res.path.resolve()}")
-            except (InvalidThreadsUrl, PostNotFound, ValueError, FileNotFoundError, RuntimeError) as e:
+            except (InvalidThreadsUrl, PostNotFound, AINormalizerError, ValueError, FileNotFoundError, RuntimeError) as e:
                 failures += 1
                 print(f"Error: {e}", file=sys.stderr)
 
@@ -166,6 +201,14 @@ def main() -> None:
     vid.add_argument("--theme", choices=["light", "dark"], default="light",
                      help="Threads card theme in --video (default: light)")
 
+    ai = p.add_argument_group("AI text normalization (Ollama / Qwen3.5-9B)")
+    ai.add_argument("--ai", action="store_true",
+                    help=f"Use local Ollama ({DEFAULT_AI_MODEL}) to convert Vietnamese slang/abbreviations into natural TTS text")
+    ai.add_argument("--ai-model", default=None, metavar="MODEL",
+                    help=f"Ollama model for AI normalization (default: {DEFAULT_AI_MODEL})")
+    ai.add_argument("--normalize", action="store_true",
+                    help="Print before/after AI normalization preview for the post and its comments")
+
     args = p.parse_args()
 
     if args.list_voices:
@@ -182,7 +225,7 @@ def main() -> None:
     except ValueError as e:
         p.error(str(e))
 
-    wants_video = bool(args.video or args.comments > 0 or args.comment_voice or args.bg)
+    wants_video = bool(args.video or (args.comments > 0 and not args.normalize) or args.comment_voice or args.bg)
     wants_tts = bool(wants_video or args.voice or args.voice_samples or args.read_thread or args.pace is not None)
     narrator = Narrator() if wants_tts else None
     voices: list[str] = []
@@ -217,6 +260,9 @@ def main() -> None:
             comment_voice=comment_voice,
             bg=args.bg,
             theme=args.theme,
+            use_ai=bool(args.ai),
+            ai_model=args.ai_model,
+            preview_normalize=bool(args.normalize),
         )))
     except (KeyboardInterrupt, EOFError):
         pass

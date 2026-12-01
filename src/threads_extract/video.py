@@ -18,7 +18,7 @@ from playwright.async_api import Browser
 
 from .backgrounds import pick_background, probe_video
 from .card_render import CardData, card_from_post_dict, render_cards_png
-from .tts import DEFAULT_PACE, Narrator, prepare_text, slug, validate_pace
+from .tts import DEFAULT_PACE, Narrator, prepare_text_for_tts, slug, validate_pace
 
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
@@ -41,9 +41,10 @@ class VideoSegment:
     start: float
     end: float
     card: CardData
+    spoken_text: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out: dict[str, Any] = {
             "kind": self.kind,
             "shortcode": self.shortcode,
             "author": self.author,
@@ -53,6 +54,9 @@ class VideoSegment:
             "end": round(self.end, 2),
             "duration": round(self.end - self.start, 2),
         }
+        if self.spoken_text is not None:
+            out["spoken_text"] = self.spoken_text
+        return out
 
 
 @dataclass(frozen=True)
@@ -169,24 +173,39 @@ def _synthesize_timeline(
     comment_voice: str | None,
     pace: float,
     expand_slang: bool,
+    use_ai: bool = False,
+    ai_model: str | None = None,
+    ai_fallback: bool = True,
 ) -> tuple[list[VideoSegment], np.ndarray, int, str, str]:
     """Synthesize each segment's audio and build the combined mono track + exact scene timestamps."""
     resolved_main = narrator.resolve(voice)
     resolved_comment = narrator.resolve(comment_voice) if comment_voice else resolved_main
     rate = validate_pace(pace)
 
+    main_context = next((str(e.get("text") or "") for k, e, _ in items if k == "post"), None)
+
     sr: int | None = None
-    raw_clips: list[tuple[Literal["ancestor", "post", "reply"], dict[str, Any], CardData, str, np.ndarray | None]] = []
+    raw_clips: list[
+        tuple[Literal["ancestor", "post", "reply"], dict[str, Any], CardData, str, str, np.ndarray | None]
+    ] = []
 
     for kind, entry, card in items:
         seg_voice = resolved_comment if kind == "reply" else resolved_main
-        script = prepare_text(entry.get("text") or "", expand_slang)
+        ctx = main_context if kind == "reply" else None
+        script = prepare_text_for_tts(
+            entry.get("text") or "",
+            expand_slang=expand_slang,
+            use_ai=use_ai,
+            context=ctx,
+            ai_model=ai_model,
+            ai_fallback=ai_fallback,
+        )
         if script:
             _, audio, sample_rate = narrator.synthesize_audio(script, seg_voice, expand_slang=False, pace=rate)
             sr = sample_rate
-            raw_clips.append((kind, entry, card, seg_voice, np.asarray(audio, dtype=np.float32)))
+            raw_clips.append((kind, entry, card, seg_voice, script, np.asarray(audio, dtype=np.float32)))
         else:
-            raw_clips.append((kind, entry, card, seg_voice, None))
+            raw_clips.append((kind, entry, card, seg_voice, "", None))
 
     if sr is None:
         sr = 48_000
@@ -200,7 +219,7 @@ def _synthesize_timeline(
     speech_spans: list[tuple[float, float]] = []
     cursor = intro_samples
 
-    for idx, (kind, entry, card, seg_voice, audio) in enumerate(raw_clips):
+    for idx, (kind, entry, card, seg_voice, _script, audio) in enumerate(raw_clips):
         if idx > 0:
             chunks.append(np.zeros(gap_samples, dtype=np.float32))
             cursor += gap_samples
@@ -221,7 +240,7 @@ def _synthesize_timeline(
     # Convert speech spans into continuous visual scene spans with zero dead gaps between cards.
     segments: list[VideoSegment] = []
     n = len(raw_clips)
-    for idx, ((kind, entry, card, seg_voice, _), (sp_start, sp_end)) in enumerate(zip(raw_clips, speech_spans)):
+    for idx, ((kind, entry, card, seg_voice, script, _), (sp_start, sp_end)) in enumerate(zip(raw_clips, speech_spans)):
         vis_start = 0.0 if idx == 0 else (speech_spans[idx - 1][1] + sp_start) / 2.0
         vis_end = total_duration if idx == n - 1 else (sp_end + speech_spans[idx + 1][0]) / 2.0
         segments.append(
@@ -234,6 +253,7 @@ def _synthesize_timeline(
                 start=vis_start,
                 end=vis_end,
                 card=card,
+                spoken_text=script or None,
             )
         )
 
@@ -331,6 +351,9 @@ async def generate_video(
     comment_voice: str | None = None,
     pace: float = DEFAULT_PACE,
     expand_slang: bool = True,
+    use_ai: bool = False,
+    ai_model: str | None = None,
+    ai_fallback: bool = True,
     include_ancestors: bool = False,
     reply_shortcodes: list[str] | None = None,
     max_replies: int = 0,
@@ -370,6 +393,9 @@ async def generate_video(
         comment_voice=comment_voice,
         pace=pace,
         expand_slang=expand_slang,
+        use_ai=use_ai,
+        ai_model=ai_model,
+        ai_fallback=ai_fallback,
     )
     total_duration = len(full_audio) / sr
 

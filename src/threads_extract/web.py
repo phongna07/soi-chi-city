@@ -23,9 +23,14 @@ from .backgrounds import (
     save_uploaded_background,
 )
 from .fetcher import ThreadsFetcher
+from .normalizer import (
+    AINormalizerError,
+    check_ollama_status,
+    normalize_text_ai_detailed,
+)
 from .parser import InvalidThreadsUrl, PostNotFound
 from .saver import attach_local_urls, save_post
-from .tts import DEFAULT_PACE, SAMPLE_VOICES, Narrator, slug
+from .tts import DEFAULT_PACE, SAMPLE_VOICES, Narrator, prepare_text, slug
 from .video import generate_video
 
 OUTPUT_DIR = Path(os.environ.get("THREADS_OUTPUT_DIR", "output")).resolve()
@@ -59,6 +64,8 @@ class SpeakRequest(BaseModel):
     voice: str | None = None  # None = project default ("Trúc Ly")
     thread: bool = False  # for a reply, read the whole chain from the root post down
     pace: float = DEFAULT_PACE
+    use_ai: bool = False
+    ai_model: str | None = None
 
 
 class VideoRequest(BaseModel):
@@ -71,6 +78,17 @@ class VideoRequest(BaseModel):
     background: str | None = None  # None or "random" = pick a random Minecraft clip
     theme: Literal["light", "dark"] = "light"
     expand_slang: bool = True
+    use_ai: bool = False
+    ai_model: str | None = None
+
+
+class NormalizeRequest(BaseModel):
+    text: str | None = None
+    context: str | None = None
+    shortcode: str | None = None
+    reply_shortcodes: list[str] | None = None
+    include_replies: bool = True
+    model: str | None = None
 
 
 class YoutubeBackgroundRequest(BaseModel):
@@ -127,7 +145,14 @@ def speak(req: SpeakRequest) -> dict:
     try:
         voice = narrator.resolve(req.voice)
         name = f"{'thread-' if req.thread else ''}{slug(voice)}.wav"
-        seconds = narrator.synthesize(text, voice, OUTPUT_DIR / req.shortcode / "voices" / name, pace=req.pace)
+        seconds = narrator.synthesize(
+            text,
+            voice,
+            OUTPUT_DIR / req.shortcode / "voices" / name,
+            pace=req.pace,
+            use_ai=req.use_ai,
+            ai_model=req.ai_model,
+        )
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {
@@ -136,6 +161,100 @@ def speak(req: SpeakRequest) -> dict:
         "seconds": round(seconds, 1),
         "url": f"/output/{req.shortcode}/voices/{name}",
     }
+
+
+@app.get("/api/ai/status")
+async def ai_status(model: str | None = None) -> dict:
+    return await asyncio.to_thread(check_ollama_status, model=model)
+
+
+@app.post("/api/normalize")
+async def normalize_endpoint(req: NormalizeRequest) -> dict:
+    """Normalize raw text or an extracted post + selected replies into clean Vietnamese TTS text via Ollama."""
+    import httpx
+
+    if req.text is not None:
+        try:
+            res = await asyncio.to_thread(
+                normalize_text_ai_detailed,
+                req.text,
+                context=req.context,
+                model=req.model,
+            )
+        except AINormalizerError as e:
+            raise HTTPException(503, str(e))
+        return {
+            "model": res.model,
+            "items": [
+                {
+                    "kind": "text",
+                    "raw": res.raw,
+                    "regex": prepare_text(res.raw),
+                    "normalized": res.normalized,
+                    "elapsed_s": round(res.elapsed_s, 2),
+                }
+            ],
+        }
+
+    if not req.shortcode or not re.fullmatch(r"[A-Za-z0-9_-]+", req.shortcode):
+        raise HTTPException(400, "Provide either `text` or a valid `shortcode`.")
+    meta_path = OUTPUT_DIR / req.shortcode / "post.json"
+    if not meta_path.is_file():
+        raise HTTPException(404, "Extract the post first")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+
+    def _run_batch() -> dict:
+        main_text = str(meta.get("text") or "")
+        items: list[dict] = []
+        used_model = req.model or ""
+        with httpx.Client() as client:
+            if main_text.strip():
+                res = normalize_text_ai_detailed(main_text, model=req.model, client=client)
+                used_model = res.model
+                items.append(
+                    {
+                        "kind": "post",
+                        "shortcode": meta.get("shortcode"),
+                        "author": meta.get("author"),
+                        "raw": res.raw,
+                        "regex": prepare_text(res.raw),
+                        "normalized": res.normalized,
+                        "elapsed_s": round(res.elapsed_s, 2),
+                    }
+                )
+            if req.include_replies:
+                replies = list(meta.get("replies") or [])
+                if req.reply_shortcodes is not None:
+                    by_code = {str(r.get("shortcode")): r for r in replies if r.get("shortcode")}
+                    replies = [by_code[c] for c in req.reply_shortcodes if c in by_code]
+                for rep in replies:
+                    rtext = str(rep.get("text") or "")
+                    if not rtext.strip():
+                        continue
+                    res = normalize_text_ai_detailed(
+                        rtext,
+                        context=main_text or None,
+                        model=req.model,
+                        client=client,
+                    )
+                    used_model = res.model
+                    items.append(
+                        {
+                            "kind": "reply",
+                            "shortcode": rep.get("shortcode"),
+                            "author": rep.get("author"),
+                            "raw": res.raw,
+                            "regex": prepare_text(res.raw),
+                            "normalized": res.normalized,
+                            "elapsed_s": round(res.elapsed_s, 2),
+                        }
+                    )
+        return {"model": used_model, "items": items}
+
+    try:
+        return await asyncio.to_thread(_run_batch)
+    except AINormalizerError as e:
+        raise HTTPException(503, str(e))
 
 
 @app.get("/api/backgrounds")
@@ -211,6 +330,8 @@ async def create_video(req: VideoRequest) -> dict:
             comment_voice=req.comment_voice or None,
             pace=req.pace,
             expand_slang=req.expand_slang,
+            use_ai=req.use_ai,
+            ai_model=req.ai_model,
             include_ancestors=req.include_ancestors,
             reply_shortcodes=req.reply_shortcodes,
             background=req.background,

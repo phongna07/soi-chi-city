@@ -113,6 +113,13 @@
   .timeline { list-style:none; margin:0 0 12px; padding:0; display:flex; flex-direction:column; gap:6px; }
   .timeline li { font-size:13px; padding:6px 10px; border-radius:8px; background:var(--soft); }
   .timeline .ts { font-family:ui-monospace, monospace; font-size:12px; color:var(--brand); font-weight:600; margin-right:6px; }
+  .timeline .spoken { display:block; margin-top:3px; font-size:12px; color:var(--ok); }
+  .ai-preview { margin-top:10px; display:flex; flex-direction:column; gap:8px; }
+  .ai-row { padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--soft); font-size:13px; }
+  .ai-row .ai-head { font-weight:700; margin-bottom:4px; display:flex; justify-content:space-between; gap:8px; }
+  .ai-row .ai-raw { color:var(--muted); margin-bottom:4px; }
+  .ai-row .ai-out { color:var(--fg); font-weight:500; }
+  .pill.ok { background:color-mix(in srgb, var(--ok) 15%, var(--soft)); color:var(--ok); }
   .dl-btn {
     display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border-radius:9px;
     background:var(--accent); color:var(--bg); text-decoration:none; font-size:13px; font-weight:600;
@@ -354,13 +361,16 @@ function render(p) {
 
       <div class="check-row">
         ${ancs.length ? `<label><input type="checkbox" id="vidAncestors"> Include thread above (${ancs.length} post${ancs.length === 1 ? "" : "s"})</label>` : ""}
-        <label><input type="checkbox" id="vidSlang" checked> Expand Vietnamese slang (t → tao, r → rồi…)</label>
+        <label><input type="checkbox" id="vidAi"> AI chuẩn hóa tiếng Việt <span class="pill" id="aiBadge">checking…</span></label>
+        <label><input type="checkbox" id="vidSlang" checked> Fallback regex slang</label>
       </div>
 
       <div class="row" style="margin-bottom:4px">
         <button type="button" class="primary-video" id="genVideoBtn" disabled>Generate Video</button>
+        <button type="button" class="secondary" id="previewAiBtn" disabled>Preview AI script</button>
       </div>
       <div id="vidStatus" class="status"></div>
+      <div id="aiPreview" class="ai-preview"></div>
       <div id="videos"></div>
     </div>
 
@@ -427,6 +437,7 @@ function setupReplyPicker(p) {
 
 let voiceList = null;
 const loadVoices = () => voiceList ??= fetch("/api/voices").then(r => r.ok ? r.json() : Promise.reject(new Error("Could not load voices")));
+const loadAiStatus = () => fetch("/api/ai/status").then(r => r.ok ? r.json() : { available: false, model_ready: false, model: "qwen3.5:9b" }).catch(() => ({ available: false, model_ready: false, model: "qwen3.5:9b" }));
 
 async function refreshBackgrounds(selectName = null) {
   const sel = $("vidBg");
@@ -451,6 +462,62 @@ async function refreshBackgrounds(selectName = null) {
 
 async function setupVoiceAndVideo(p) {
   refreshBackgrounds();
+
+  // Check local Ollama Qwen3.5-9B availability
+  loadAiStatus().then(ai => {
+    const cb = $("vidAi");
+    const badge = $("aiBadge");
+    const prevBtn = $("previewAiBtn");
+    if (!cb || !badge) return;
+    if (ai.model_ready) {
+      cb.checked = true;
+      cb.disabled = false;
+      badge.textContent = `${ai.model} ✓`;
+      badge.className = "pill ok";
+      if (prevBtn) prevBtn.disabled = false;
+    } else {
+      cb.checked = false;
+      cb.disabled = true;
+      badge.textContent = `${ai.model || "qwen3.5:9b"} offline`;
+      badge.className = "pill";
+      if (prevBtn) prevBtn.disabled = true;
+    }
+  });
+
+  $("previewAiBtn").onclick = async () => {
+    const btn = $("previewAiBtn");
+    btn.disabled = true;
+    $("vidStatus").className = "status";
+    $("vidStatus").textContent = "Normalizing Vietnamese slang with Qwen3.5-9B…";
+    $("aiPreview").innerHTML = "";
+    try {
+      const codes = selectedReplyCodes();
+      const r = await fetch("/api/normalize", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          shortcode: p.shortcode,
+          include_replies: codes.length > 0,
+          reply_shortcodes: codes,
+        }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || r.statusText);
+      const items = d.items || [];
+      $("vidStatus").textContent = `Normalized ${items.length} segment(s) with ${d.model}.`;
+      $("aiPreview").innerHTML = items.map(it => `
+        <div class="ai-row">
+          <div class="ai-head"><span>${it.kind === "post" ? "Post" : "Comment"} · @${esc(it.author)}</span><span class="pill">${it.elapsed_s}s</span></div>
+          <div class="ai-raw">Gốc: ${esc(it.raw)}</div>
+          <div class="ai-out">Đọc TTS: ${esc(it.normalized)}</div>
+        </div>`).join("");
+    } catch (e) {
+      $("vidStatus").className = "status err";
+      $("vidStatus").textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
 
   // Background manager tools
   $("toggleBgTools").onclick = () => $("bgTools").classList.toggle("open");
@@ -556,6 +623,7 @@ async function setupVoiceAndVideo(p) {
         background: $("vidBg").value || "random",
         theme: $("vidTheme").value,
         expand_slang: !!$("vidSlang").checked,
+        use_ai: !!$("vidAi")?.checked,
       };
       const r = await fetch("/api/video", {
         method: "POST",
@@ -567,7 +635,10 @@ async function setupVoiceAndVideo(p) {
       $("vidStatus").textContent = `Done! Generated ${d.duration}s vertical video (${d.width}×${d.height}).`;
       const timeline = (d.segments || []).map(s => {
         const snippet = (s.text || "(media)").replace(/\s+/g, " ").slice(0, 75);
-        return `<li><span class="ts">${fmtSec(s.start)}–${fmtSec(s.end)}</span><strong>@${esc(s.author)}</strong>: ${esc(snippet)}${s.text.length > 75 ? "…" : ""}</li>`;
+        const spoken = s.spoken_text && s.spoken_text !== s.text
+          ? `<span class="spoken">TTS: ${esc(s.spoken_text.slice(0, 120))}${s.spoken_text.length > 120 ? "…" : ""}</span>`
+          : "";
+        return `<li><span class="ts">${fmtSec(s.start)}–${fmtSec(s.end)}</span><strong>@${esc(s.author)}</strong>: ${esc(snippet)}${s.text.length > 75 ? "…" : ""}${spoken}</li>`;
       }).join("");
       const voiceSummary = d.voice === d.comment_voice ? d.voice : `${d.voice} / comments: ${d.comment_voice}`;
       const block = document.createElement("div");
@@ -598,7 +669,7 @@ async function setupVoiceAndVideo(p) {
     row.innerHTML = `<div class="who">${esc(voice)} <span class="desc">${esc(byName[voice]?.description)}</span></div><span class="desc">generating…</span>`;
     $("clips").prepend(row);
     const r = await fetch("/api/speak", { method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({ shortcode: p.shortcode, voice, thread: !!$("whole")?.checked, pace }) });
+      body: JSON.stringify({ shortcode: p.shortcode, voice, thread: !!$("whole")?.checked, pace, use_ai: !!$("vidAi")?.checked }) });
     const d = await r.json();
     if (!r.ok) { row.lastElementChild.outerHTML = `<div class="err">${esc(d.detail || r.statusText)}</div>`; return; }
     row.lastElementChild.textContent = `${d.seconds}s · ${d.pace}x`;

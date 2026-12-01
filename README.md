@@ -68,6 +68,23 @@ breaks, and common teen-code is expanded (`t` → tao, `r` → rồi, `nma` → 
 `đc` → được, …). Swear abbreviations are read letter by letter (`vl` → "vê lờ"). The list is `SLANG` in
 `tts.py`. Pass `expand_slang=False` to `Narrator.synthesize` to read the raw text.
 
+### AI Vietnamese Normalization (Local Ollama · Qwen3.5-9B)
+
+For heavy Threads slang, missing diacritics, English loanwords, and special characters that the static regex
+list cannot catch (`cvien 10p`, `đy xm`, `ik chang`, `conan`, `Thât a`, phone numbers…), enable local AI
+normalization via [Ollama](https://ollama.com) with `qwen3.5:9b`:
+
+```bash
+ollama pull qwen3.5:9b
+uv run threads-extract URL --normalize --comments 5      # preview raw vs regex vs AI text
+uv run threads-extract URL --voice --ai                  # TTS using Qwen3.5-9B normalized text
+uv run threads-extract URL --video --comments 3 --ai     # 9:16 video using Qwen3.5-9B narration
+```
+
+In the web UI (`uv run threads-extract-web`), **AI chuẩn hóa tiếng Việt (`qwen3.5:9b`)** is enabled
+automatically when Ollama has the model ready, with a **Preview AI script** button before rendering.
+Configure via `OLLAMA_HOST` (default `http://127.0.0.1:11434`) and `THREADS_AI_MODEL` (default `qwen3.5:9b`).
+
 ## Generate 9:16 Video (Minecraft + Threads UI + Voice)
 
 Turn any extracted post (plus its images, engagement counts, and selected comments) into a vertical 1080×1920 MP4

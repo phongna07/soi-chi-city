@@ -122,6 +122,31 @@ def prepare_text(text: str, expand_slang: bool = True) -> str:
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
+def prepare_text_for_tts(
+    text: str,
+    *,
+    expand_slang: bool = True,
+    use_ai: bool = False,
+    context: str | None = None,
+    ai_model: str | None = None,
+    ai_fallback: bool = True,
+) -> str:
+    """Prepare raw Threads text for VieNeu-TTS, optionally normalizing via local Ollama (Qwen3.5-9B)."""
+    if not text or not text.strip():
+        return ""
+    if use_ai:
+        from .normalizer import AINormalizerError, normalize_text_ai
+
+        try:
+            normalized = normalize_text_ai(text, context=context, model=ai_model)
+            if normalized:
+                return normalized
+        except AINormalizerError:
+            if not ai_fallback:
+                raise
+    return prepare_text(text, expand_slang)
+
+
 def post_script(post: ThreadPost, include_thread: bool = False) -> str:
     """The text to read: the post itself, or for a reply optionally the whole chain from the root down."""
     posts = [*post.ancestors, post] if include_thread else [post]
@@ -204,10 +229,27 @@ class Narrator:
                                  bool(v.get("featured"))))
             return out
 
-    def synthesize_audio(self, text: str, voice: str | None, expand_slang: bool = True,
-                         pace: float | None = None):
+    def synthesize_audio(
+        self,
+        text: str,
+        voice: str | None,
+        expand_slang: bool = True,
+        pace: float | None = None,
+        *,
+        use_ai: bool = False,
+        ai_model: str | None = None,
+        context: str | None = None,
+        ai_fallback: bool = True,
+    ):
         """Synthesize `text` spoken by preset `voice`. Returns (resolved_voice, float32_audio, sample_rate)."""
-        script = prepare_text(text, expand_slang)
+        script = prepare_text_for_tts(
+            text,
+            expand_slang=expand_slang,
+            use_ai=use_ai,
+            context=context,
+            ai_model=ai_model,
+            ai_fallback=ai_fallback,
+        )
         if not script:
             raise ValueError("Nothing to read: the post has no text.")
         rate = validate_pace(self._default_pace if pace is None else pace)
@@ -218,27 +260,66 @@ class Narrator:
             audio = change_pace(audio, tts.sample_rate, rate)
             return resolved_voice, audio, tts.sample_rate
 
-    def synthesize(self, text: str, voice: str | None, path: Path, expand_slang: bool = True,
-                   pace: float | None = None) -> float:
+    def synthesize(
+        self,
+        text: str,
+        voice: str | None,
+        path: Path,
+        expand_slang: bool = True,
+        pace: float | None = None,
+        *,
+        use_ai: bool = False,
+        ai_model: str | None = None,
+        context: str | None = None,
+        ai_fallback: bool = True,
+    ) -> float:
         """Write `text` spoken by preset `voice` to a .wav at `path`. Returns seconds of audio."""
-        _, audio, sample_rate = self.synthesize_audio(text, voice, expand_slang, pace=pace)
+        _, audio, sample_rate = self.synthesize_audio(
+            text,
+            voice,
+            expand_slang,
+            pace=pace,
+            use_ai=use_ai,
+            ai_model=ai_model,
+            context=context,
+            ai_fallback=ai_fallback,
+        )
         with self._lock:
             tts = self._model()
             path.parent.mkdir(parents=True, exist_ok=True)
             tts.save(audio, path)
             return len(audio) / sample_rate
 
-    def read_post(self, post: ThreadPost, folder: Path, voices: list[str] | None = None, include_thread: bool = False,
-                  expand_slang: bool = True, pace: float | None = None) -> list[tuple[str, Path, float]]:
+    def read_post(
+        self,
+        post: ThreadPost,
+        folder: Path,
+        voices: list[str] | None = None,
+        include_thread: bool = False,
+        expand_slang: bool = True,
+        pace: float | None = None,
+        *,
+        use_ai: bool = False,
+        ai_model: str | None = None,
+        ai_fallback: bool = True,
+    ) -> list[tuple[str, Path, float]]:
         """Read `post` once per voice into folder/voices/<voice>.wav (thread-<voice>.wav for the whole chain).
         Returns (voice, path, seconds) for each."""
         text = post_script(post, include_thread)
+        # Normalize once even when generating multiple voices.
+        prepared = prepare_text_for_tts(
+            text,
+            expand_slang=expand_slang,
+            use_ai=use_ai,
+            ai_model=ai_model,
+            ai_fallback=ai_fallback,
+        )
         targets = [None] if voices is None else voices
         out = []
         for voice in targets:
             name = self.resolve(voice)
             path = folder / "voices" / f"{'thread-' if include_thread else ''}{slug(name)}.wav"
-            out.append((name, path, self.synthesize(text, name, path, expand_slang, pace=pace)))
+            out.append((name, path, self.synthesize(prepared, name, path, expand_slang=False, pace=pace)))
         return out
 
     def close(self) -> None:
