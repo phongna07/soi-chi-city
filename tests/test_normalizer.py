@@ -11,6 +11,7 @@ import pytest
 
 from threads_extract.normalizer import (
     AINormalizerError,
+    SYSTEM_PROMPT,
     check_ollama_status,
     clean_tts_output,
     normalize_text_ai,
@@ -19,6 +20,13 @@ from threads_extract.normalizer import (
 )
 from threads_extract.tts import Narrator, prepare_text_for_tts
 from threads_extract.video import _synthesize_timeline, select_entries
+
+
+def test_system_prompt_preserves_common_english_terms():
+    assert "KHÔNG dịch" in SYSTEM_PROMPT
+    assert "viết app" in SYSTEM_PROMPT
+    assert "shop online" in SYSTEM_PROMPT
+    assert "VIỆT HÓA TỪ TIẾNG ANH" not in SYSTEM_PROMPT
 
 
 def test_ollama_base_url_normalizes_scheme():

@@ -70,8 +70,9 @@ breaks, and common teen-code is expanded (`t` → tao, `r` → rồi, `nma` → 
 
 ### AI Vietnamese Normalization (Local Ollama · Qwen3.5-9B)
 
-For heavy Threads slang, missing diacritics, English loanwords, and special characters that the static regex
-list cannot catch (`cvien 10p`, `đy xm`, `ik chang`, `conan`, `Thât a`, phone numbers…), enable local AI
+For heavy Threads slang, abbreviations, missing diacritics, and special characters that the static regex
+list cannot catch (`cvien 10p`, `đy xm`, `ik chang`, `conan`, `Thât a`, phone numbers…) — while preserving
+common English words used inline like `viết app` or `shop online` — enable local AI
 normalization via [Ollama](https://ollama.com) with `qwen3.5:9b`:
 
 ```bash
