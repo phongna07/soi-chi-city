@@ -18,10 +18,15 @@ from threads_extract.card_render import card_from_post_dict
 from threads_extract.history import HistoryStore
 from threads_extract.music import (
     DEFAULT_MUSIC_VOLUME,
+    analyze_music,
+    delete_music,
+    estimate_segment_gain_db,
     list_music,
     pick_music,
+    pick_music_start_offset,
     resolve_music_file,
     save_uploaded_music,
+    validate_music_start,
     validate_music_volume,
 )
 from threads_extract.tts import Narrator
@@ -123,6 +128,15 @@ def test_ffmpeg_compositing_with_background_music(tmp_path: Path):
         music_duration=1.0,
         music_volume=DEFAULT_MUSIC_VOLUME,
     )
+    # Verify filter chain uses vocal EQ + sidechain ducking + curved fades, not pumping loudnorm
+    fc_str = cmd[cmd.index("-filter_complex") + 1]
+    assert "loudnorm" not in fc_str
+    assert "highpass=f=35" in fc_str
+    assert "equalizer=f=2200" in fc_str
+    assert "sidechaincompress" in fc_str
+    assert "curve=qsin" in fc_str
+    assert "curve=hsin" in fc_str
+
     subprocess.run(cmd, check=True)
     assert out.is_file() and out.stat().st_size > 10_000
 
@@ -214,10 +228,13 @@ def test_history_store_migrates_legacy_db_and_stores_music(tmp_path: Path):
         segments=[],
         music="lofi-ambient-gold.mp3",
         music_volume=0.18,
+        music_start=28.5,
     )
     rec = store.record_video(meta={"shortcode": "NEW1", "author": "alice", "text": "hi"}, result=vres)
     assert rec.music == "lofi-ambient-gold.mp3"
     assert rec.music_volume == pytest.approx(0.18)
+    assert rec.music_start == pytest.approx(28.5)
+    assert rec.to_dict(check_files=False)["music_start"] == pytest.approx(28.5)
 
     found, n = store.list_clips(query="ambient-gold")
     assert n == 1 and found[0].id == rec.id
@@ -270,6 +287,7 @@ def test_web_music_endpoints_and_default_enabled_video(tmp_path: Path, monkeypat
             segments=[],
             music="lofi-ambient-gold.mp3" if enabled else None,
             music_volume=kwargs.get("music_volume", DEFAULT_MUSIC_VOLUME) if enabled else 0.0,
+            music_start=kwargs.get("music_start") if enabled else None,
         )
 
     monkeypatch.setattr(web, "generate_video", fake_generate_video)
@@ -313,9 +331,134 @@ def test_web_music_endpoints_and_default_enabled_video(tmp_path: Path, monkeypat
     assert captured_calls[-1]["music_enabled"] is False
     assert r.json()["music"] is None
 
+    # /api/video forwards explicit music_start
+    r = client.post("/api/video", json={"shortcode": "BGM1", "music": "chill-beat.mp3", "music_start": 24.5})
+    assert r.status_code == 200
+    assert captured_calls[-1]["music_start"] == pytest.approx(24.5)
+    assert r.json()["music_start"] == pytest.approx(24.5)
+
+    # DELETE /api/music/{filename} removes track and blocks missing/traversal names
+    assert client.delete("/api/music/missing.mp3").status_code == 404
+    r = client.delete("/api/music/chill-beat.mp3")
+    assert r.status_code == 200
+    assert r.json()["deleted"] == "chill-beat.mp3"
+    assert r.json()["tracks"] == []
+
+
+def test_smart_highlight_detection_skips_intro_and_outro(tmp_path: Path):
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg not available")
+
+    # Build a synthetic 60s track:
+    # - 0..16s: quiet high-pitched intro (no bass/drums)
+    # - 16..46s: energetic chorus (loud bass + percussive kick pulses + harmony)
+    # - 46..60s: fade-out outro to silence
+    sr = 16_000
+    total_s = 60
+    t = np.linspace(0.0, total_s, sr * total_s, endpoint=False, dtype=np.float32)
+    y = np.zeros_like(t)
+
+    # Quiet intro (0..16s)
+    m_intro = t < 16.0
+    y[m_intro] = 0.03 * np.sin(2.0 * np.pi * 660.0 * t[m_intro])
+
+    # Energetic chorus with bass + 2Hz kick pulse (16..46s)
+    m_chorus = (t >= 16.0) & (t < 46.0)
+    tc = t[m_chorus]
+    pulse = np.exp(-12.0 * (tc % 0.5))
+    y[m_chorus] = (
+        0.25 * np.sin(2.0 * np.pi * 90.0 * tc) * (0.4 + 0.6 * pulse)
+        + 0.14 * np.sin(2.0 * np.pi * 330.0 * tc)
+    )
+
+    # Quiet fade-out outro (46..60s)
+    m_outro = t >= 46.0
+    to = t[m_outro] - 46.0
+    fade = np.clip(1.0 - to / 10.0, 0.0, 1.0)
+    y[m_outro] = 0.02 * fade * np.sin(2.0 * np.pi * 550.0 * to)
+
+    track_path = tmp_path / "structured-track.wav"
+    _write_wav_pcm16(track_path, y, sr)
+
+    analysis = analyze_music(track_path)
+    assert analysis is not None
+    assert analysis.duration == pytest.approx(60.0, abs=0.2)
+    assert len(analysis.peaks) == 64
+    assert all(0.0 <= p <= 1.0 for p in analysis.peaks)
+
+    # Smart highlight for a 20s clip must land inside the chorus (16..46s), skipping the 0..16s intro & 46..60s outro
+    best_20 = pick_music_start_offset(track_path, 20.0, duration=60.0)
+    assert 15.0 <= best_20 <= 28.0
+
+    # Explicit start overrides smart highlight and validates cleanly
+    assert pick_music_start_offset(track_path, 20.0, duration=60.0, explicit_start=33.25) == pytest.approx(33.25)
+    assert pick_music_start_offset(track_path, 20.0, duration=60.0, explicit_start=999.0) == pytest.approx(59.5)
+    with pytest.raises(ValueError):
+        validate_music_start(-1.0)
+
+    # Static gain matching lowers the loud chorus slightly or lifts the quiet intro
+    gain_intro = estimate_segment_gain_db(track_path, 0.0, 12.0)
+    gain_chorus = estimate_segment_gain_db(track_path, 20.0, 20.0)
+    assert gain_intro > gain_chorus
+
+    # Deleting a track works cleanly
+    delete_music("structured-track.wav", music_dir=tmp_path)
+    assert not track_path.exists()
+
+
+def test_ffmpeg_loop_honors_nonzero_music_start_offset(tmp_path: Path):
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("ffmpeg not available")
+
+    bg = tmp_path / "bg.mp4"
+    subprocess.run(
+        [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=30:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(bg)],
+        check=True,
+    )
+    card_png = tmp_path / "card.png"
+    subprocess.run(
+        [ffmpeg, "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=white@0.95:s=320x180:d=0.1", "-frames:v", "1", str(card_png)],
+        check=True,
+    )
+    sr = 48_000
+    narr = tmp_path / "narr.wav"
+    _write_wav_pcm16(narr, np.zeros(sr * 3, dtype=np.float32), sr)
+    bgm = tmp_path / "bgm.wav"
+    t = np.linspace(0.0, 2.0, sr * 2, endpoint=False, dtype=np.float32)
+    _write_wav_pcm16(bgm, 0.3 * np.sin(2.0 * np.pi * 220.0 * t), sr)
+
+    card = card_from_post_dict({"author": "test", "text": "loop"}, tmp_path)
+    seg = VideoSegment(kind="post", shortcode="L", author="test", text="loop", voice="Trúc Ly", start=0.0, end=3.0, card=card)
+    out = tmp_path / "out_loop.mp4"
+
+    # Remaining audio after offset 1.2s is 0.8s < 3.0s -> must loop while still starting at 1.2s via atrim
+    cmd = build_ffmpeg_command(
+        ffmpeg=ffmpeg,
+        bg_path=bg,
+        bg_duration=2.0,
+        card_pngs=[(card_png, 320, 180)],
+        segments=[seg],
+        audio_path=narr,
+        out_path=out,
+        total_duration=3.0,
+        music_path=bgm,
+        music_duration=2.0,
+        music_volume=0.2,
+        music_start_offset=1.2,
+    )
+    bgm_idx = cmd.index(str(bgm))
+    assert cmd[bgm_idx - 3 : bgm_idx] == ["-stream_loop", "-1", "-i"]
+    fc_str = cmd[cmd.index("-filter_complex") + 1]
+    assert "atrim=start=1.200:duration=3.000" in fc_str
+
+    subprocess.run(cmd, check=True)
+    assert out.is_file() and out.stat().st_size > 10_000
+
 
 @pytest.mark.asyncio
-async def test_generate_video_passes_randomized_music_start_offset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+async def test_generate_video_passes_smart_and_explicit_music_start_offset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from threads_extract import music as music_mod
     from threads_extract import video as video_mod
 
     folder = tmp_path / "OFF1"
@@ -332,7 +475,8 @@ async def test_generate_video_passes_randomized_music_start_offset(tmp_path: Pat
     monkeypatch.setattr(video_mod, "probe_video", lambda p: (60.0, 1080, 1920))
     monkeypatch.setattr(video_mod, "pick_music", lambda *a, **kw: bgm_file)
     monkeypatch.setattr(video_mod, "probe_audio", lambda p: 120.0)
-    monkeypatch.setattr(video_mod.random, "uniform", lambda a, b: 17.5)
+    monkeypatch.setattr(music_mod, "analyze_music", lambda p: None)
+    monkeypatch.setattr(music_mod.random, "uniform", lambda a, b: 27.5)
 
     async def fake_render_cards(cards, out_dir, **kw):
         return [(card_png, 960, 400) for _ in cards]
@@ -373,6 +517,7 @@ async def test_generate_video_passes_randomized_music_start_offset(tmp_path: Pat
     narrator = Narrator()
     narrator._tts = _FakeVieneu()
 
+    # 1. Auto mode (music_start=None) picks smart/fallback offset skipping intro
     res = await video_mod.generate_video(
         {"shortcode": "OFF1", "author": "alice", "text": "xin chào", "replies": []},
         folder,
@@ -382,8 +527,22 @@ async def test_generate_video_passes_randomized_music_start_offset(tmp_path: Pat
         music="bgm.mp3",
     )
     assert res.music == "bgm.mp3"
-    assert captured_cmd_kwargs["music_start_offset"] == pytest.approx(17.5)
+    assert res.music_start == pytest.approx(27.5)
+    assert captured_cmd_kwargs["music_start_offset"] == pytest.approx(27.5)
 
     cmd = orig_build(**captured_cmd_kwargs)
     bgm_idx = cmd.index(str(bgm_file))
-    assert cmd[bgm_idx - 3 : bgm_idx] == ["-ss", "17.500", "-i"]
+    assert cmd[bgm_idx - 3 : bgm_idx] == ["-ss", "27.500", "-i"]
+
+    # 2. Explicit music_start overrides auto detection
+    res2 = await video_mod.generate_video(
+        {"shortcode": "OFF1", "author": "alice", "text": "xin chào", "replies": []},
+        folder,
+        narrator,
+        pace=1.0,
+        music_enabled=True,
+        music="bgm.mp3",
+        music_start=42.0,
+    )
+    assert res2.music_start == pytest.approx(42.0)
+    assert captured_cmd_kwargs["music_start_offset"] == pytest.approx(42.0)

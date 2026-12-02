@@ -20,7 +20,15 @@ from playwright.async_api import Browser
 
 from .backgrounds import pick_background, probe_video
 from .card_render import CardData, card_from_post_dict, render_cards_png
-from .music import DEFAULT_MUSIC_VOLUME, pick_music, probe_audio, validate_music_volume
+from .music import (
+    DEFAULT_MUSIC_VOLUME,
+    estimate_segment_gain_db,
+    pick_music,
+    pick_music_start_offset,
+    probe_audio,
+    validate_music_start,
+    validate_music_volume,
+)
 from .tts import DEFAULT_PACE, Narrator, prepare_text, prepare_text_for_tts, slug, validate_pace
 
 VIDEO_WIDTH = 1080
@@ -77,6 +85,7 @@ class VideoResult:
     segments: list[VideoSegment]
     music: str | None = None
     music_volume: float = DEFAULT_MUSIC_VOLUME
+    music_start: float | None = None
 
     def to_dict(self, shortcode: str) -> dict[str, Any]:
         return {
@@ -93,6 +102,7 @@ class VideoResult:
             "background": self.background,
             "music": self.music,
             "music_volume": self.music_volume if self.music else 0.0,
+            "music_start": round(self.music_start, 1) if (self.music and self.music_start is not None) else None,
             "segments": [s.to_dict() for s in self.segments],
         }
 
@@ -320,6 +330,8 @@ def build_ffmpeg_command(
     music_duration: float | None = None,
     music_volume: float = DEFAULT_MUSIC_VOLUME,
     music_start_offset: float = 0.0,
+    music_gain_db: float = 0.0,
+    music_ducking: bool = True,
 ) -> list[str]:
     """Build the FFmpeg command to composite background + animated Threads cards + narration (+ optional BGM)."""
     cmd: list[str] = [ffmpeg, "-y", "-v", "error"]
@@ -341,12 +353,19 @@ def build_ffmpeg_command(
     # Optional Input N+2: Background music track
     mix_music = music_path is not None and music_volume > 0.0
     music_idx: int | None = None
+    music_loop_trim_start = 0.0
     if mix_music:
         music_idx = audio_idx + 1
-        if music_duration is not None and music_duration > total_duration + 1.5 and music_start_offset > 0:
-            cmd += ["-ss", f"{music_start_offset:.3f}", "-i", str(music_path)]
+        remaining = (music_duration - music_start_offset) if music_duration is not None else None
+        if remaining is not None and remaining >= total_duration + 0.5:
+            if music_start_offset > 0:
+                cmd += ["-ss", f"{music_start_offset:.3f}", "-i", str(music_path)]
+            else:
+                cmd += ["-i", str(music_path)]
         else:
             cmd += ["-stream_loop", "-1", "-i", str(music_path)]
+            if music_start_offset > 0:
+                music_loop_trim_start = music_start_offset
 
     # Build filter_complex graph
     filters: list[str] = [
@@ -375,20 +394,42 @@ def build_ffmpeg_command(
     final_v = f"[bg{len(card_pngs)}]"
     audio_map = f"{audio_idx}:a"
     if mix_music and music_idx is not None:
-        fade_in = min(0.5, total_duration * 0.15)
-        fade_out = min(1.2, total_duration * 0.25)
+        fade_in = min(0.8, total_duration * 0.15)
+        fade_out = min(1.5, total_duration * 0.25)
         fade_out_start = max(0.0, total_duration - fade_out)
-        filters.append(
-            f"[{audio_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[narr]"
+
+        trim_expr = (
+            f"atrim=start={music_loop_trim_start:.3f}:duration={total_duration:.3f}"
+            if music_loop_trim_start > 0
+            else f"atrim=0:{total_duration:.3f}"
         )
-        filters.append(
-            f"[{music_idx}:a]atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS,"
+        gain_expr = f"volume={music_gain_db:.2f}dB," if abs(music_gain_db) >= 0.05 else ""
+        bgm_chain = (
+            f"[{music_idx}:a]{trim_expr},asetpts=PTS-STARTPTS,"
             f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
-            f"loudnorm=I=-16:TP=-1.5:LRA=11,"
+            f"highpass=f=35,"
+            f"equalizer=f=2200:t=q:w=1.2:g=-3.0,"
+            f"{gain_expr}"
             f"volume={music_volume:.3f},"
-            f"afade=t=in:st=0:d={fade_in:.2f},"
-            f"afade=t=out:st={fade_out_start:.3f}:d={fade_out:.2f}[bgm]"
+            f"afade=t=in:st=0:d={fade_in:.2f}:curve=qsin,"
+            f"afade=t=out:st={fade_out_start:.3f}:d={fade_out:.2f}:curve=hsin"
         )
+
+        if music_ducking:
+            filters.append(
+                f"[{audio_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
+                f"asplit=2[narr][narr_sc]"
+            )
+            filters.append(f"{bgm_chain}[bgm_pre]")
+            filters.append(
+                "[bgm_pre][narr_sc]sidechaincompress=threshold=0.05:ratio=2.2:attack=40:release=320:makeup=1[bgm]"
+            )
+        else:
+            filters.append(
+                f"[{audio_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[narr]"
+            )
+            filters.append(f"{bgm_chain}[bgm]")
+
         filters.append(
             "[narr][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
             "alimiter=limit=0.95:attack=5:release=50[aout]"
@@ -437,6 +478,7 @@ async def generate_video(
     music_enabled: bool = True,
     music: str | None = None,
     music_volume: float = DEFAULT_MUSIC_VOLUME,
+    music_start: float | None = None,
     music_dir: Path | None = None,
     auto_download_music: bool = True,
 ) -> VideoResult:
@@ -449,6 +491,7 @@ async def generate_video(
         raise ValueError(f"Unsupported theme {theme!r}: expected 'light' or 'dark'.")
 
     resolved_music_vol = validate_music_volume(music_volume)
+    resolved_music_start = validate_music_start(music_start)
 
     items = select_entries(
         meta,
@@ -508,8 +551,21 @@ async def generate_video(
         start_offset = random.uniform(0.0, bg_duration - total_duration - 1.0)
 
     music_start_offset = 0.0
-    if music_path is not None and music_duration is not None and music_duration > total_duration + 2.0:
-        music_start_offset = random.uniform(0.0, music_duration - total_duration - 1.0)
+    music_gain_db = 0.0
+    if music_path is not None:
+        music_start_offset = await asyncio.to_thread(
+            pick_music_start_offset,
+            music_path,
+            total_duration,
+            duration=music_duration,
+            explicit_start=resolved_music_start,
+        )
+        music_gain_db = await asyncio.to_thread(
+            estimate_segment_gain_db,
+            music_path,
+            music_start_offset,
+            total_duration,
+        )
 
     with tempfile.TemporaryDirectory(prefix="threads-video-") as tmp:
         tmp_dir = Path(tmp)
@@ -539,6 +595,7 @@ async def generate_video(
             music_duration=music_duration,
             music_volume=resolved_music_vol,
             music_start_offset=music_start_offset,
+            music_gain_db=music_gain_db,
         )
 
         def _run_ffmpeg() -> None:
@@ -568,4 +625,5 @@ async def generate_video(
         segments=segments,
         music=music_path.name if music_path else None,
         music_volume=resolved_music_vol if music_path else 0.0,
+        music_start=music_start_offset if music_path else None,
     )

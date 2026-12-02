@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS clips (
     background TEXT NOT NULL DEFAULT '',
     music TEXT NOT NULL DEFAULT '',
     music_volume REAL NOT NULL DEFAULT 0.18,
+    music_start REAL,
     include_ancestors INTEGER NOT NULL DEFAULT 0,
     use_ai INTEGER NOT NULL DEFAULT 0,
     ai_model TEXT,
@@ -95,6 +96,7 @@ class ClipRecord:
     background: str
     music: str
     music_volume: float
+    music_start: float | None
     include_ancestors: bool
     use_ai: bool
     ai_model: str | None
@@ -112,6 +114,11 @@ class ClipRecord:
             float(row["music_volume"])
             if "music_volume" in keys and row["music_volume"] is not None
             else (DEFAULT_MUSIC_VOLUME if music_val else 0.0)
+        )
+        music_start_val = (
+            float(row["music_start"])
+            if "music_start" in keys and row["music_start"] is not None
+            else None
         )
         return cls(
             id=int(row["id"]),
@@ -135,6 +142,7 @@ class ClipRecord:
             background=str(row["background"] or ""),
             music=music_val,
             music_volume=music_vol_val,
+            music_start=music_start_val,
             include_ancestors=bool(row["include_ancestors"]),
             use_ai=bool(row["use_ai"]),
             ai_model=row["ai_model"],
@@ -200,6 +208,7 @@ class ClipRecord:
             "background": self.background,
             "music": self.music,
             "music_volume": self.music_volume,
+            "music_start": round(self.music_start, 1) if self.music_start is not None else None,
             "include_ancestors": self.include_ancestors,
             "use_ai": self.use_ai,
             "ai_model": self.ai_model,
@@ -232,6 +241,8 @@ class HistoryStore:
                 conn.execute("ALTER TABLE clips ADD COLUMN music TEXT NOT NULL DEFAULT ''")
             if "music_volume" not in cols:
                 conn.execute(f"ALTER TABLE clips ADD COLUMN music_volume REAL NOT NULL DEFAULT {DEFAULT_MUSIC_VOLUME}")
+            if "music_start" not in cols:
+                conn.execute("ALTER TABLE clips ADD COLUMN music_start REAL")
 
     def add(
         self,
@@ -256,6 +267,7 @@ class HistoryStore:
         background: str = "",
         music: str = "",
         music_volume: float = 0.0,
+        music_start: float | None = None,
         include_ancestors: bool = False,
         use_ai: bool = False,
         ai_model: str | None = None,
@@ -281,10 +293,10 @@ class HistoryStore:
                     kind, shortcode, post_url, author, author_name, post_text,
                     filename, rel_url, file_path, file_size,
                     duration, width, height,
-                    voice, comment_voice, pace, theme, background, music, music_volume,
+                    voice, comment_voice, pace, theme, background, music, music_volume, music_start,
                     include_ancestors, use_ai, ai_model,
                     reply_shortcodes_json, segments_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     kind,
@@ -307,6 +319,7 @@ class HistoryStore:
                     background,
                     music,
                     float(music_volume),
+                    float(music_start) if music_start is not None else None,
                     1 if include_ancestors else 0,
                     1 if use_ai else 0,
                     ai_model,
@@ -358,6 +371,7 @@ class HistoryStore:
             background=result.background,
             music=result.music or "",
             music_volume=result.music_volume if result.music else 0.0,
+            music_start=result.music_start if result.music else None,
             include_ancestors=include_ancestors,
             use_ai=use_ai,
             ai_model=ai_model if use_ai else None,

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .fetcher import ThreadsFetcher
 from .history import HistoryStore
-from .music import DEFAULT_MUSIC_VOLUME, validate_music_volume
+from .music import DEFAULT_MUSIC_VOLUME, validate_music_start, validate_music_volume
 from .normalizer import DEFAULT_AI_MODEL, AINormalizerError, normalize_text_ai_detailed
 from .parser import InvalidThreadsUrl, PostNotFound, ThreadPost
 from .saver import save_post
@@ -149,6 +149,7 @@ async def _run(urls: list[str], out: Path, download: bool, as_json: bool, ancest
                comment_order: str | None = None,
                comment_voice: str | None = None, bg: str | None = None, theme: str = "light",
                music_enabled: bool = True, music: str | None = None, music_volume: float = DEFAULT_MUSIC_VOLUME,
+               music_start: float | None = None,
                use_ai: bool = False, ai_model: str | None = None, preview_normalize: bool = False) -> int:
     failures = 0
     history = HistoryStore(out / "history.db") if (make_video or (narrator and voices)) else None
@@ -199,6 +200,7 @@ async def _run(urls: list[str], out: Path, download: bool, as_json: bool, ancest
                         music_enabled=music_enabled,
                         music=music,
                         music_volume=music_volume,
+                        music_start=music_start,
                     )
                     if history is not None:
                         history.record_video(
@@ -209,7 +211,11 @@ async def _run(urls: list[str], out: Path, download: bool, as_json: bool, ancest
                             use_ai=use_ai,
                             ai_model=ai_model,
                         )
-                    music_note = f", bgm={res.music}" if res.music else ", bgm=off"
+                    if res.music:
+                        at = f"@{int(res.music_start // 60)}:{int(res.music_start % 60):02d}" if res.music_start is not None else ""
+                        music_note = f", bgm={res.music}{at}"
+                    else:
+                        music_note = ", bgm=off"
                     print(f"  Video ({res.duration:.1f}s, bg={res.background}{music_note}): {res.path.resolve()}")
             except (InvalidThreadsUrl, PostNotFound, AINormalizerError, ValueError, FileNotFoundError, RuntimeError) as e:
                 failures += 1
@@ -271,6 +277,8 @@ def main() -> None:
                      help="Disable background music in --video")
     vid.add_argument("--music-volume", type=float, default=DEFAULT_MUSIC_VOLUME, metavar="VOL",
                      help=f"Background music volume 0.0-1.0 (default: {DEFAULT_MUSIC_VOLUME:g})")
+    vid.add_argument("--music-start", type=float, default=None, metavar="SEC",
+                     help="Background music start timestamp in seconds (default: auto-detect best hook/chorus)")
     vid.add_argument("--theme", choices=["light", "dark"], default="light",
                      help="Threads card theme in --video (default: light)")
     vid.add_argument("--history", nargs="?", const=20, type=int, metavar="N",
@@ -314,6 +322,7 @@ def main() -> None:
     try:
         pace = validate_pace(DEFAULT_PACE if args.pace is None else args.pace)
         music_volume = validate_music_volume(args.music_volume)
+        music_start = validate_music_start(args.music_start)
     except ValueError as e:
         p.error(str(e))
 
@@ -358,6 +367,7 @@ def main() -> None:
             music_enabled=not args.no_music,
             music=args.music,
             music_volume=music_volume,
+            music_start=music_start,
             use_ai=bool(args.ai),
             ai_model=args.ai_model,
             preview_normalize=bool(args.normalize),

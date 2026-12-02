@@ -27,6 +27,7 @@ from .history import HistoryStore
 from .music import (
     DEFAULT_MUSIC_VOLUME,
     default_music_dir,
+    delete_music,
     download_youtube_music,
     list_music,
     resolve_music_file,
@@ -111,6 +112,7 @@ class VideoRequest(BaseModel):
     music_enabled: bool = True
     music: str | None = None  # None or "random" = pick a random copyright-free TikTok track
     music_volume: float = DEFAULT_MUSIC_VOLUME
+    music_start: float | None = None  # None = auto-pick best hook/chorus; >= 0 = explicit start seconds
 
 
 class NormalizeRequest(BaseModel):
@@ -406,8 +408,8 @@ async def upload_background(file: UploadFile = File(...)) -> dict:
 
 
 @app.get("/api/music")
-def music_tracks() -> dict:
-    tracks = list_music(MUSIC_DIR)
+async def music_tracks() -> dict:
+    tracks = await asyncio.to_thread(list_music, MUSIC_DIR)
     return {
         "tracks": [t.to_dict() for t in tracks],
         "default_volume": DEFAULT_MUSIC_VOLUME,
@@ -424,6 +426,19 @@ def get_music_file(filename: str) -> FileResponse:
     except FileNotFoundError as e:
         raise HTTPException(404, str(e))
     return FileResponse(path)
+
+
+@app.delete("/api/music/{filename}")
+async def remove_music_file(filename: str) -> dict:
+    try:
+        await asyncio.to_thread(delete_music, filename, MUSIC_DIR)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    tracks = await asyncio.to_thread(list_music, MUSIC_DIR)
+    return {
+        "deleted": filename,
+        "tracks": [t.to_dict() for t in tracks],
+    }
 
 
 @app.post("/api/music/youtube")
@@ -499,6 +514,7 @@ async def create_video(req: VideoRequest) -> dict:
             music_enabled=req.music_enabled,
             music=req.music,
             music_volume=req.music_volume,
+            music_start=req.music_start,
             music_dir=MUSIC_DIR,
         )
     except (ValueError, FileNotFoundError) as e:

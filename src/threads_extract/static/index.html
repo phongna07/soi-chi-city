@@ -152,6 +152,47 @@
   .music-select-row select { flex:1; min-width:0; }
   .vol-wrap { display:flex; align-items:center; height:34px; }
   .vol-wrap input[type="range"] { width:100%; accent-color:var(--brand); cursor:pointer; }
+  .music-wave-box {
+    margin:0 0 12px; padding:9px 11px; border-radius:10px;
+    background:var(--soft); border:1px solid var(--line);
+    transition:opacity .15s;
+  }
+  .music-wave-box.disabled-field { opacity:.45; pointer-events:none; }
+  .music-wave-head {
+    display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;
+    font-size:12px; color:var(--muted); margin-bottom:6px;
+  }
+  .music-wave-head strong { color:var(--fg); font-weight:600; }
+  .music-wave-actions { display:inline-flex; align-items:center; gap:6px; }
+  .music-wave {
+    position:relative; display:flex; align-items:flex-end; gap:2px;
+    height:38px; padding:2px 0; cursor:pointer; user-select:none; touch-action:none;
+  }
+  .mw-bar {
+    flex:1; min-width:2px; border-radius:2px 2px 1px 1px;
+    background:color-mix(in srgb, var(--muted) 34%, transparent);
+    transition:background .12s;
+  }
+  .mw-bar.energy { background:color-mix(in srgb, var(--muted) 56%, transparent); }
+  .mw-bar.in-win { background:color-mix(in srgb, var(--brand) 68%, var(--muted)); }
+  .mw-bar.in-win.energy { background:var(--brand); }
+  .mw-pin {
+    position:absolute; top:0; bottom:0; width:2px; pointer-events:none; border-radius:1px;
+  }
+  .mw-pin.hook { background:#f59e0b; opacity:.85; }
+  .mw-pin.start { background:var(--fg); width:2px; box-shadow:0 0 0 1px var(--card); }
+  .mw-pin.playhead { background:var(--ok); width:2px; display:none; }
+  .music-wave-hint { font-size:11px; color:var(--muted); margin-top:4px; display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+  .music-track-list { margin-top:8px; display:flex; flex-direction:column; gap:5px; }
+  .music-track-item {
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    padding:5px 8px; border-radius:8px; background:var(--card); border:1px solid var(--line);
+    font-size:12px;
+  }
+  .music-track-item .mt-info { display:flex; align-items:center; gap:6px; min-width:0; flex-wrap:wrap; }
+  .music-track-item .mt-name { font-weight:600; color:var(--fg); }
+  .music-track-item .mt-meta { color:var(--muted); font-size:11px; }
+  .music-track-item .mt-btns { display:inline-flex; gap:4px; flex:0 0 auto; }
   .check-row { display:flex; gap:16px; flex-wrap:wrap; align-items:center; margin-bottom:12px; font-size:13px; color:var(--muted); }
   .check-row label { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
   .bg-tools { margin:10px 0 12px; padding:10px 12px; border-radius:10px; background:var(--soft); display:none; }
@@ -542,6 +583,7 @@ function render(p, preset = null) {
           <button type="button" class="secondary sm" id="uploadMusicBtn">Upload music</button>
         </div>
         <div id="musicStatus" class="status" style="margin:6px 0 0"></div>
+        <div id="musicTrackList" class="music-track-list"></div>
       </div>
 
       <div class="bg-tools" id="bgTools">
@@ -602,6 +644,8 @@ function render(p, preset = null) {
           </div>
         </div>
       </div>
+
+      <div class="music-wave-box" id="musicWaveBox"></div>
 
       <div class="check-row">
         <label><input type="checkbox" id="vidMusicEnabled" checked> 🎵 Background music (TikTok no-copyright)</label>
@@ -890,15 +934,227 @@ async function refreshBackgrounds(selectName = null) {
 }
 
 let musicTrackList = [];
+let selectedMusicStart = null; // null = auto-pick best hook/chorus; number = explicit start seconds
+let previewingTrack = null;
 
-function fmtTrackDur(s) {
-  if (!s) return "";
-  const m = Math.floor(s / 60);
-  const sec = String(Math.round(s % 60)).padStart(2, "0");
+function fmtSec(s) {
+  if (s == null || !isFinite(Number(s)) || Number(s) < 0) return "0:00";
+  const total = Math.round(Number(s));
+  const m = Math.floor(total / 60);
+  const sec = String(total % 60).padStart(2, "0");
   return `${m}:${sec}`;
 }
 
-async function refreshMusicTracks(selectName = null) {
+function fmtTrackDur(s) {
+  if (!s) return "";
+  return fmtSec(s);
+}
+
+function getSelectedMusicTrack() {
+  const val = $("vidMusic")?.value;
+  if (!val || val === "random") return null;
+  return musicTrackList.find(t => t.name === val) || null;
+}
+
+function playMusicPreview(track, startSec = null) {
+  const audioEl = $("musicPreviewAudio");
+  if (!audioEl || !track) return;
+  const targetUrl = track.url || `/api/music/file/${encodeURIComponent(track.name)}`;
+  const desired = Math.max(0, startSec != null ? Number(startSec) : (track.highlight_start ?? 0));
+  const pct = Number($("vidMusicVol")?.value || 18);
+  audioEl.volume = Math.min(1, Math.max(0.15, pct / 50));
+  previewingTrack = track;
+
+  const seekAndPlay = () => {
+    const maxT = isFinite(audioEl.duration) && audioEl.duration > 1 ? Math.max(0, audioEl.duration - 0.5) : desired;
+    audioEl.currentTime = Math.min(desired, maxT);
+    audioEl.play().then(() => {
+      if ($("previewMusicBtn")) $("previewMusicBtn").textContent = "⏹";
+      updateMusicPlayhead();
+    }).catch(() => {});
+  };
+
+  if (!audioEl.src || !audioEl.src.endsWith(targetUrl)) {
+    audioEl.src = targetUrl;
+    audioEl.addEventListener("loadedmetadata", seekAndPlay, { once: true });
+    audioEl.load();
+  } else if (audioEl.readyState >= 1) {
+    seekAndPlay();
+  } else {
+    audioEl.addEventListener("loadedmetadata", seekAndPlay, { once: true });
+  }
+}
+
+function stopMusicPreview() {
+  const audioEl = $("musicPreviewAudio");
+  if (audioEl && !audioEl.paused) {
+    audioEl.pause();
+  }
+  if ($("previewMusicBtn")) $("previewMusicBtn").textContent = "▶";
+  updateMusicPlayhead();
+}
+
+function updateMusicPlayhead() {
+  const audioEl = $("musicPreviewAudio");
+  const ph = $("mwPlayhead");
+  const timeEl = $("mwNowTime");
+  const track = getSelectedMusicTrack();
+  const isPlayingThis = Boolean(audioEl && !audioEl.paused && previewingTrack && (!track || previewingTrack.name === track.name));
+  if (timeEl) {
+    if (audioEl && !audioEl.paused && previewingTrack) {
+      const dur = previewingTrack.duration || audioEl.duration || 0;
+      timeEl.textContent = `${!track ? `${previewingTrack.label} · ` : ""}${fmtSec(audioEl.currentTime)}${dur ? ` / ${fmtSec(dur)}` : ""}`;
+    } else {
+      timeEl.textContent = "";
+    }
+  }
+  if (ph && track && track.duration > 0) {
+    if (isPlayingThis) {
+      const pct = Math.max(0, Math.min(100, (audioEl.currentTime / track.duration) * 100));
+      ph.style.left = `${pct.toFixed(2)}%`;
+      ph.style.display = "block";
+    } else {
+      ph.style.display = "none";
+    }
+  }
+}
+
+function renderMusicWaveform() {
+  const box = $("musicWaveBox");
+  if (!box) return;
+  const enabled = !!$("vidMusicEnabled")?.checked;
+  box.classList.toggle("disabled-field", !enabled);
+
+  const track = getSelectedMusicTrack();
+  if (!track) {
+    box.innerHTML = `
+      <div class="music-wave-head" style="margin-bottom:0">
+        <span><strong>★ Smart Hook Auto-Start</strong> · skips slow intros &amp; quiet breakdowns automatically</span>
+        <span class="music-wave-actions"><span id="mwNowTime"></span></span>
+      </div>`;
+    updateMusicPlayhead();
+    return;
+  }
+
+  const dur = Number(track.duration || 0);
+  const hl = track.highlight_start != null ? Number(track.highlight_start) : 0;
+  const isAuto = selectedMusicStart == null;
+  const effStart = isAuto ? hl : Math.min(Number(selectedMusicStart), Math.max(0, dur - 0.5));
+  const peaks = Array.isArray(track.peaks) && track.peaks.length ? track.peaks : Array(48).fill(0.45);
+  const winSec = Math.min(35, dur || 35);
+
+  const barsHtml = peaks.map((pk, idx) => {
+    const barTime = dur > 0 ? ((idx + 0.5) / peaks.length) * dur : 0;
+    const hPct = Math.round(14 + Math.max(0, Math.min(1, pk)) * 86);
+    const inWin = dur > 0 && barTime >= effStart && barTime <= effStart + winSec;
+    const isEnergy = pk >= 0.62;
+    return `<span class="mw-bar${isEnergy ? " energy" : ""}${inWin ? " in-win" : ""}" style="height:${hPct}%"></span>`;
+  }).join("");
+
+  const hookLeft = dur > 0 ? Math.max(0, Math.min(100, (hl / dur) * 100)) : 0;
+  const startLeft = dur > 0 ? Math.max(0, Math.min(100, (effStart / dur) * 100)) : 0;
+
+  box.innerHTML = `
+    <div class="music-wave-head">
+      <span>
+        ${isAuto
+          ? `<strong>★ Auto best hook · ${fmtSec(hl)}</strong> <span style="opacity:.8">(skips intro)</span>`
+          : `<strong>Custom start · ${fmtSec(effStart)}</strong> <span style="opacity:.8">(★ best: ${fmtSec(hl)})</span>`}
+      </span>
+      <span class="music-wave-actions">
+        <span id="mwNowTime"></span>
+        ${!isAuto ? `<button type="button" class="secondary xs" id="resetMusicStartBtn">★ Auto best</button>` : ""}
+      </span>
+    </div>
+    <div class="music-wave" id="musicWave" title="Click anywhere on the waveform to pick & preview start time">
+      ${barsHtml}
+      <span class="mw-pin hook" style="left:${hookLeft.toFixed(2)}%" title="Auto-detected best hook (${fmtSec(hl)})"></span>
+      <span class="mw-pin start" style="left:${startLeft.toFixed(2)}%"></span>
+      <span class="mw-pin playhead" id="mwPlayhead"></span>
+    </div>
+    <div class="music-wave-hint">
+      <span>0:00</span>
+      <span>Click waveform to pick &amp; audition exact start point</span>
+      <span>${fmtSec(dur)}</span>
+    </div>`;
+
+  $("resetMusicStartBtn")?.addEventListener("click", () => {
+    selectedMusicStart = null;
+    renderMusicWaveform();
+    const audioEl = $("musicPreviewAudio");
+    if (audioEl && !audioEl.paused) {
+      playMusicPreview(track, hl);
+    }
+  });
+
+  const waveEl = $("musicWave");
+  if (waveEl && dur > 0) {
+    const pickAt = clientX => {
+      const rect = waveEl.getBoundingClientRect();
+      const ratio = Math.max(0, Math.min(0.99, (clientX - rect.left) / Math.max(1, rect.width)));
+      const sec = Math.round(ratio * dur * 2) / 2; // 0.5s precision
+      selectedMusicStart = Math.max(0, Math.min(sec, Math.max(0, dur - 0.5)));
+      renderMusicWaveform();
+      playMusicPreview(track, selectedMusicStart);
+    };
+    waveEl.addEventListener("click", e => pickAt(e.clientX));
+  }
+  updateMusicPlayhead();
+}
+
+function renderMusicTrackList() {
+  const el = $("musicTrackList");
+  if (!el) return;
+  if (!musicTrackList.length) {
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = musicTrackList.map(t => `
+    <div class="music-track-item">
+      <div class="mt-info">
+        <span class="mt-name">${esc(t.label)}</span>
+        <span class="mt-meta">${t.duration ? fmtSec(t.duration) : "?"}${t.highlight_start != null ? ` · ★ ${fmtSec(t.highlight_start)}` : ""} · ${t.size_mb} MB</span>
+      </div>
+      <div class="mt-btns">
+        <button type="button" class="secondary xs" data-mt-play="${esc(t.name)}" title="Preview from best hook">▶</button>
+        <button type="button" class="danger-btn xs" data-mt-del="${esc(t.name)}" title="Delete track">×</button>
+      </div>
+    </div>`).join("");
+
+  el.querySelectorAll("[data-mt-play]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const tr = musicTrackList.find(t => t.name === btn.dataset.mtPlay);
+      if (!tr) return;
+      if ($("vidMusic")) $("vidMusic").value = tr.name;
+      selectedMusicStart = null;
+      renderMusicWaveform();
+      playMusicPreview(tr, tr.highlight_start ?? 0);
+    });
+  });
+
+  el.querySelectorAll("[data-mt-del]").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const name = btn.dataset.mtDel;
+      btn.disabled = true;
+      try {
+        const r = await fetch(`/api/music/${encodeURIComponent(name)}`, { method: "DELETE" });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.detail || r.statusText);
+        if (previewingTrack?.name === name) stopMusicPreview();
+        if ($("vidMusic")?.value === name) selectedMusicStart = null;
+        $("musicStatus").className = "status";
+        $("musicStatus").textContent = `Removed ${name}.`;
+        await refreshMusicTracks($("vidMusic")?.value === name ? "random" : $("vidMusic")?.value);
+      } catch (e) {
+        $("musicStatus").className = "status err";
+        $("musicStatus").textContent = e.message;
+        btn.disabled = false;
+      }
+    });
+  });
+}
+
+async function refreshMusicTracks(selectName = null, keepStart = false) {
   const sel = $("vidMusic");
   if (!sel) return;
   try {
@@ -908,21 +1164,28 @@ async function refreshMusicTracks(selectName = null) {
     musicTrackList = list;
     const opts = [`<option value="random">🎲 Random TikTok BGM (${list.length} track${list.length === 1 ? "" : "s"})</option>`];
     for (const t of list) {
-      const info = t.duration ? ` (${fmtTrackDur(t.duration)})` : "";
+      const durPart = t.duration ? fmtSec(t.duration) : "";
+      const hlPart = t.highlight_start != null ? ` · ★ ${fmtSec(t.highlight_start)}` : "";
+      const info = durPart ? ` (${durPart}${hlPart})` : "";
       opts.push(`<option value="${esc(t.name)}"${t.name === selectName ? " selected" : ""}>${esc(t.label)}${info}</option>`);
     }
     sel.innerHTML = opts.join("");
+    if (!keepStart) selectedMusicStart = null;
     if (list.length === 0 && $("musicStatus")) {
       $("musicStatus").textContent = "No tracks yet — click 'Download track' to auto-fetch copyright-free TikTok lofi music (or Generate will auto-download one).";
     }
+    renderMusicTrackList();
+    renderMusicWaveform();
   } catch (e) {
     sel.innerHTML = `<option value="random">🎲 Random TikTok BGM (auto)</option>`;
+    renderMusicWaveform();
   }
 }
 
 async function setupVoiceAndVideo(p, preset = null) {
+  selectedMusicStart = preset?.music && preset?.music_start != null ? Number(preset.music_start) : null;
   refreshBackgrounds(preset?.background || null);
-  refreshMusicTracks(preset?.music || null);
+  refreshMusicTracks(preset?.music || null, selectedMusicStart != null);
 
   if (preset) {
     if (preset.theme && $("vidTheme")) $("vidTheme").value = preset.theme;
@@ -948,11 +1211,8 @@ async function setupVoiceAndVideo(p, preset = null) {
     if ($("previewMusicBtn")) $("previewMusicBtn").disabled = !enabled;
     $("vidMusicField")?.classList.toggle("disabled-field", !enabled);
     $("vidMusicVolField")?.classList.toggle("disabled-field", !enabled);
-    const audioEl = $("musicPreviewAudio");
-    if (!enabled && audioEl && !audioEl.paused) {
-      audioEl.pause();
-      if ($("previewMusicBtn")) $("previewMusicBtn").textContent = "▶";
-    }
+    $("musicWaveBox")?.classList.toggle("disabled-field", !enabled);
+    if (!enabled) stopMusicPreview();
   };
   $("vidMusicEnabled")?.addEventListener("change", syncMusicControls);
   $("vidMusicVol")?.addEventListener("input", e => {
@@ -962,24 +1222,24 @@ async function setupVoiceAndVideo(p, preset = null) {
     if (audioEl) audioEl.volume = Math.min(1, Math.max(0.15, pct / 50));
   });
   $("vidMusic")?.addEventListener("change", () => {
-    const audioEl = $("musicPreviewAudio");
-    if (audioEl && !audioEl.paused) {
-      audioEl.pause();
-      if ($("previewMusicBtn")) $("previewMusicBtn").textContent = "▶";
-    }
+    selectedMusicStart = null;
+    stopMusicPreview();
+    renderMusicWaveform();
   });
   if ($("previewMusicBtn")) {
     const audioEl = $("musicPreviewAudio");
-    audioEl?.addEventListener("ended", () => { if ($("previewMusicBtn")) $("previewMusicBtn").textContent = "▶"; });
+    audioEl?.addEventListener("ended", () => {
+      if ($("previewMusicBtn")) $("previewMusicBtn").textContent = "▶";
+      updateMusicPlayhead();
+    });
+    audioEl?.addEventListener("timeupdate", updateMusicPlayhead);
     $("previewMusicBtn").onclick = () => {
       if (!audioEl) return;
       if (!audioEl.paused) {
-        audioEl.pause();
-        $("previewMusicBtn").textContent = "▶";
+        stopMusicPreview();
         return;
       }
-      const selected = $("vidMusic")?.value;
-      let track = musicTrackList.find(t => t.name === selected);
+      let track = getSelectedMusicTrack();
       if (!track && musicTrackList.length) {
         track = musicTrackList[Math.floor(Math.random() * musicTrackList.length)];
       }
@@ -988,16 +1248,8 @@ async function setupVoiceAndVideo(p, preset = null) {
         $("vidStatus").textContent = "No local music tracks to preview yet.";
         return;
       }
-      const targetUrl = track.url || `/api/music/file/${encodeURIComponent(track.name)}`;
-      if (!audioEl.src.endsWith(targetUrl)) {
-        audioEl.src = targetUrl;
-      }
-      const pct = Number($("vidMusicVol")?.value || 18);
-      audioEl.volume = Math.min(1, Math.max(0.15, pct / 50));
-      audioEl.currentTime = 0;
-      audioEl.play().then(() => {
-        $("previewMusicBtn").textContent = "⏹";
-      }).catch(() => {});
+      const startSec = selectedMusicStart != null ? selectedMusicStart : (track.highlight_start ?? 0);
+      playMusicPreview(track, startSec);
     };
   }
   syncMusicControls();
@@ -1285,6 +1537,7 @@ async function setupVoiceAndVideo(p, preset = null) {
         music_enabled: !!$("vidMusicEnabled")?.checked,
         music: $("vidMusic")?.value || "random",
         music_volume: Number($("vidMusicVol")?.value || 18) / 100,
+        music_start: ($("vidMusic")?.value && $("vidMusic").value !== "random") ? selectedMusicStart : null,
       };
       const r = await fetch("/api/video", {
         method: "POST",
@@ -1296,7 +1549,8 @@ async function setupVoiceAndVideo(p, preset = null) {
       $("vidStatus").textContent = `Done! Generated ${d.duration}s vertical video (${d.width}×${d.height}) and saved to History.`;
       const timeline = renderSegmentsHtml(d.segments || []);
       const voiceSummary = d.voice === d.comment_voice ? d.voice : `${d.voice} / comments: ${d.comment_voice}`;
-      const musicPart = d.music ? ` · ♪ ${esc(d.music)} (${Math.round((d.music_volume || 0) * 100)}%)` : " · ♪ off";
+      const musicAt = d.music_start != null ? ` @ ${fmtSec(d.music_start)}` : "";
+      const musicPart = d.music ? ` · ♪ ${esc(d.music)}${musicAt} (${Math.round((d.music_volume || 0) * 100)}%)` : " · ♪ off";
       const block = document.createElement("div");
       block.className = "video-card";
       block.innerHTML = `
@@ -1433,7 +1687,7 @@ function renderHistoryCard(item) {
     voiceSummary !== "—" ? `${voiceSummary} (${item.pace}x)` : null,
     isVideo && item.theme ? `${item.theme} card` : null,
     isVideo && item.background ? `bg: ${item.background}` : null,
-    isVideo && item.music ? `♪ ${item.music}` : null,
+    isVideo && item.music ? `♪ ${item.music}${item.music_start != null ? ` @ ${fmtSec(item.music_start)}` : ""}` : null,
     isVideo && nComments ? `${nComments} comment${nComments === 1 ? "" : "s"}` : null,
   ].filter(Boolean).join(" · ");
 
@@ -1536,6 +1790,7 @@ function renderHistoryList() {
         music_enabled: Boolean(item.music),
         music: item.music || null,
         music_volume: item.music_volume || null,
+        music_start: item.music_start ?? null,
         include_ancestors: !!item.include_ancestors,
         use_ai: !!item.use_ai,
       });
