@@ -152,6 +152,8 @@ def test_build_card_html_contains_threads_elements(tmp_path: Path):
     assert "Comment 1/2" in doc_light
     assert "data:image/png;base64," in doc_light
     assert "background: #ffffff" in doc_light
+    assert '"Noto Sans"' in doc_light
+    assert '"Noto Color Emoji"' in doc_light
 
     doc_dark = build_card_html(card, theme="dark", now=1_700_054_000)
     assert "background: #181818" in doc_dark
@@ -329,4 +331,78 @@ def test_web_backgrounds_and_video_endpoints(tmp_path: Path, monkeypatch: pytest
     assert r.status_code == 200
     assert r.json()["added"]["name"] == "parkour.mp4"
     assert len(r.json()["backgrounds"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_threads_fetcher_restarts_disconnected_browser():
+    from playwright.async_api import Error as PlaywrightError
+    from threads_extract.fetcher import ThreadsFetcher
+
+    class _FakePage:
+        def __init__(self, should_crash: bool):
+            self.should_crash = should_crash
+
+        async def goto(self, *args, **kwargs):
+            if self.should_crash:
+                raise PlaywrightError("Target page, context or browser has been closed")
+
+        async def wait_for_function(self, *args, **kwargs):
+            pass
+
+        async def content(self) -> str:
+            return "<html>ok</html>"
+
+    class _FakeContext:
+        def __init__(self, should_crash: bool):
+            self.should_crash = should_crash
+
+        async def new_page(self):
+            return _FakePage(self.should_crash)
+
+        async def close(self):
+            pass
+
+    class _FakeBrowser:
+        def __init__(self, connected: bool = True, crash_on_goto: bool = False):
+            self.connected = connected
+            self.crash_on_goto = crash_on_goto
+            self.closed = False
+
+        def is_connected(self) -> bool:
+            return self.connected
+
+        async def new_context(self, **kwargs):
+            if self.crash_on_goto:
+                self.connected = False
+            return _FakeContext(self.crash_on_goto)
+
+        async def close(self):
+            self.closed = True
+
+    fetcher = ThreadsFetcher()
+    dead_browser = _FakeBrowser(connected=False)
+    crashing_browser = _FakeBrowser(connected=True, crash_on_goto=True)
+    healthy_browser = _FakeBrowser(connected=True, crash_on_goto=False)
+    queue = [crashing_browser, healthy_browser]
+    starts = 0
+
+    async def fake_start():
+        nonlocal starts
+        starts += 1
+        fetcher._browser = queue.pop(0)  # type: ignore[assignment]
+
+    fetcher._browser = dead_browser  # type: ignore[assignment]
+    fetcher.start = fake_start  # type: ignore[method-assign]
+
+    # 1. Disconnected browser triggers automatic restart on ensure_browser()
+    b1 = await fetcher.ensure_browser()
+    assert b1 is crashing_browser
+    assert dead_browser.closed is True
+    assert starts == 1
+
+    # 2. Mid-load browser crash triggers one automatic restart + retry
+    html = await fetcher._load("https://www.threads.com/@a/post/CODE", "CODE")
+    assert html == "<html>ok</html>"
+    assert fetcher._browser is healthy_browser
+    assert starts == 2
 

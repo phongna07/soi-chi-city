@@ -195,7 +195,7 @@ async def _run(urls: list[str], out: Path, download: bool, as_json: bool, ancest
                         max_replies=comments if ordered_codes is None else 0,
                         background=bg,
                         theme=theme,  # type: ignore[arg-type]
-                        browser=fetcher._browser,
+                        browser=await fetcher.ensure_browser(),
                         music_enabled=music_enabled,
                         music=music,
                         music_volume=music_volume,

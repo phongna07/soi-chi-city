@@ -6,8 +6,9 @@ A real (logged-out) browser receives the post data as JSON embedded in the page.
 
 from __future__ import annotations
 
+import asyncio
 import httpx
-from playwright.async_api import Browser, Playwright, async_playwright
+from playwright.async_api import Browser, Error as PlaywrightError, Playwright, async_playwright
 from playwright.async_api import TimeoutError as PlaywrightTimeout
 
 from .parser import (
@@ -61,6 +62,23 @@ class ThreadsFetcher:
         self.max_ancestors = max_ancestors
         self._pw: Playwright | None = None
         self._browser: Browser | None = None
+        self._start_lock: asyncio.Lock | None = None
+
+    def _lock(self) -> asyncio.Lock:
+        if self._start_lock is None:
+            self._start_lock = asyncio.Lock()
+        return self._start_lock
+
+    def _is_connected(self) -> bool:
+        if self._browser is None:
+            return False
+        checker = getattr(self._browser, "is_connected", None)
+        if callable(checker):
+            try:
+                return bool(checker())
+            except Exception:
+                return False
+        return True
 
     async def __aenter__(self) -> "ThreadsFetcher":
         await self.start()
@@ -74,26 +92,64 @@ class ThreadsFetcher:
         self._browser = await self._pw.chromium.launch()
 
     async def close(self) -> None:
-        if self._browser:
-            await self._browser.close()
-        if self._pw:
-            await self._pw.stop()
+        browser, pw = self._browser, self._pw
         self._browser = self._pw = None
+        if browser:
+            try:
+                await browser.close()
+            except Exception:
+                pass
+        if pw:
+            try:
+                await pw.stop()
+            except Exception:
+                pass
+
+    async def ensure_browser(self) -> Browser:
+        """Return a live Chromium Browser, restarting automatically if it crashed or disconnected."""
+        if self._is_connected():
+            assert self._browser is not None
+            return self._browser
+        async with self._lock():
+            if not self._is_connected():
+                await self.close()
+                await self.start()
+            assert self._browser is not None
+            return self._browser
+
+    async def _restart_browser(self) -> Browser:
+        async with self._lock():
+            await self.close()
+            await self.start()
+            assert self._browser is not None
+            return self._browser
 
     async def _resolve_share_in_browser(self, url: str) -> str:
         """Fallback: let the browser run Threads' client-side redirect and report where it lands."""
-        assert self._browser, "call start() first"
-        context = await self._browser.new_context(locale="en-US")
-        try:
-            page = await context.new_page()
-            await page.goto(share_url(url) or url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+        for attempt in range(2):
+            browser = await self.ensure_browser()
+            context = None
             try:
-                await page.wait_for_url(_is_post_url, timeout=self.timeout_ms)
-            except PlaywrightTimeout:
-                raise InvalidThreadsUrl(f"Share link did not lead to a Threads post (expired or invalid?): {url}") from None
-            return page.url
-        finally:
-            await context.close()
+                context = await browser.new_context(locale="en-US")
+                page = await context.new_page()
+                await page.goto(share_url(url) or url, wait_until="domcontentloaded", timeout=self.timeout_ms)
+                try:
+                    await page.wait_for_url(_is_post_url, timeout=self.timeout_ms)
+                except PlaywrightTimeout:
+                    raise InvalidThreadsUrl(f"Share link did not lead to a Threads post (expired or invalid?): {url}") from None
+                return page.url
+            except PlaywrightError:
+                if attempt == 0 and not self._is_connected():
+                    await self._restart_browser()
+                    continue
+                raise
+            finally:
+                if context is not None:
+                    try:
+                        await context.close()
+                    except Exception:
+                        pass
+        raise InvalidThreadsUrl(f"Share link did not lead to a Threads post (expired or invalid?): {url}")
 
     async def resolve(self, url: str) -> str:
         """Turn any supported link (post, /t/, or /share/) into a post URL."""
@@ -105,18 +161,30 @@ class ThreadsFetcher:
             return await self._resolve_share_in_browser(url)
 
     async def _load(self, canonical: str, code: str) -> str:
-        assert self._browser, "call start() first"
-        context = await self._browser.new_context(locale="en-US")
-        try:
-            page = await context.new_page()
-            await page.goto(canonical, wait_until="domcontentloaded", timeout=self.timeout_ms)
+        for attempt in range(2):
+            browser = await self.ensure_browser()
+            context = None
             try:
-                await page.wait_for_function(_WAIT_FOR_POST_JS, arg=code, timeout=self.timeout_ms)
-            except PlaywrightTimeout:
-                raise PostNotFound(f"Timed out waiting for post {code} to load") from None
-            return await page.content()
-        finally:
-            await context.close()
+                context = await browser.new_context(locale="en-US")
+                page = await context.new_page()
+                await page.goto(canonical, wait_until="domcontentloaded", timeout=self.timeout_ms)
+                try:
+                    await page.wait_for_function(_WAIT_FOR_POST_JS, arg=code, timeout=self.timeout_ms)
+                except PlaywrightTimeout:
+                    raise PostNotFound(f"Timed out waiting for post {code} to load") from None
+                return await page.content()
+            except PlaywrightError:
+                if attempt == 0 and not self._is_connected():
+                    await self._restart_browser()
+                    continue
+                raise
+            finally:
+                if context is not None:
+                    try:
+                        await context.close()
+                    except Exception:
+                        pass
+        raise PostNotFound(f"Failed to load post {code}")
 
     async def fetch(self, url: str, with_ancestors: bool = True) -> ThreadPost:
         """Fetch the post at `url`. For a reply, also fill `post.ancestors` (root first) with every post

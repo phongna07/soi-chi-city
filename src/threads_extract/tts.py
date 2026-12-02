@@ -34,7 +34,17 @@ SLANG: dict[str, str] = {
 }
 _WORD = re.compile(r"(?<![\w@#])(" + "|".join(sorted(map(re.escape, SLANG), key=len, reverse=True)) + r")(?![\w])",
                    re.IGNORECASE)
-_EMOTICON = re.compile(r"(?<!\w)[:;=xX]-?[)(DPp]+(?!\w)|[)(]{2,}")  # ":)))", "=))", "))))"
+_EMOTICON = re.compile(r"(?<!\w)[:;=xX]-?[)(DPpvV]+(?!\w)|[)(]{2,}")  # ":)))", "=))", "))))"
+_EMOJI = re.compile(
+    "["
+    "\U0001F300-\U0001FAFF"
+    "\U00002600-\U000027BF"
+    "\U0000FE00-\U0000FE0F"
+    "\U0001F1E0-\U0001F1FF"
+    "\u200d"
+    "]+",
+    flags=re.UNICODE,
+)
 _URL = re.compile(r"https?://\S+|www\.\S+")
 
 DEFAULT_VOICE = "Trúc Ly"
@@ -113,12 +123,14 @@ def change_pace(audio, sample_rate: int, pace: float):
 def prepare_text(text: str, expand_slang: bool = True) -> str:
     """Turn a post's raw text into something the TTS reads naturally."""
     text = _URL.sub(" ", text)
+    text = _EMOJI.sub(" ", text)
     text = _EMOTICON.sub(" ", text)
     if expand_slang:
         text = _WORD.sub(lambda m: SLANG[m.group(1).lower()], text)
     # Line breaks in posts are sentence breaks when read aloud.
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     text = " ".join(ln if ln[-1] in ".!?…,;:" else ln + "." for ln in lines)
+    text = re.sub(r"\s+([,.!?;:])", r"\1", text)
     return re.sub(r"\s{2,}", " ", text).strip()
 
 
@@ -130,6 +142,7 @@ def prepare_text_for_tts(
     context: str | None = None,
     ai_model: str | None = None,
     ai_fallback: bool = True,
+    ai_client=None,
 ) -> str:
     """Prepare raw Threads text for VieNeu-TTS, optionally normalizing via local Ollama (Qwen3.5-9B)."""
     if not text or not text.strip():
@@ -138,7 +151,10 @@ def prepare_text_for_tts(
         from .normalizer import AINormalizerError, normalize_text_ai
 
         try:
-            normalized = normalize_text_ai(text, context=context, model=ai_model)
+            kwargs = {"context": context, "model": ai_model}
+            if ai_client is not None:
+                kwargs["client"] = ai_client
+            normalized = normalize_text_ai(text, **kwargs)
             if normalized:
                 return normalized
         except AINormalizerError:
@@ -158,6 +174,37 @@ def slug(voice: str) -> str:
     s = unicodedata.normalize("NFD", voice.replace("Đ", "D").replace("đ", "d"))
     s = "".join(c for c in s if unicodedata.category(c) != "Mn")
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
+
+
+def unique_voice_path(
+    voices_dir: Path,
+    voice: str,
+    *,
+    include_thread: bool = False,
+    pace: float | None = None,
+    use_ai: bool = False,
+) -> Path:
+    """Build a descriptive, collision-safe `.wav` path inside `voices_dir` so earlier clips are not overwritten."""
+    parts: list[str] = []
+    if include_thread:
+        parts.append("thread")
+    parts.append(slug(voice) or "voice")
+    eff_pace = DEFAULT_PACE if pace is None else validate_pace(pace)
+    if abs(eff_pace - DEFAULT_PACE) > 1e-4:
+        parts.append(f"{eff_pace:g}x")
+    if use_ai:
+        parts.append("ai")
+    stem = "-".join(parts)
+
+    candidate = voices_dir / f"{stem}.wav"
+    if not candidate.exists():
+        return candidate
+    n = 2
+    while True:
+        candidate = voices_dir / f"{stem}-{n}.wav"
+        if not candidate.exists():
+            return candidate
+        n += 1
 
 
 @dataclass(frozen=True)
@@ -314,12 +361,20 @@ class Narrator:
             ai_model=ai_model,
             ai_fallback=ai_fallback,
         )
+        eff_pace = self._default_pace if pace is None else validate_pace(pace)
+        voices_dir = folder / "voices"
         targets = [None] if voices is None else voices
         out = []
         for voice in targets:
             name = self.resolve(voice)
-            path = folder / "voices" / f"{'thread-' if include_thread else ''}{slug(name)}.wav"
-            out.append((name, path, self.synthesize(prepared, name, path, expand_slang=False, pace=pace)))
+            path = unique_voice_path(
+                voices_dir,
+                name,
+                include_thread=include_thread,
+                pace=eff_pace,
+                use_ai=use_ai,
+            )
+            out.append((name, path, self.synthesize(prepared, name, path, expand_slang=False, pace=eff_pace)))
         return out
 
     def close(self) -> None:

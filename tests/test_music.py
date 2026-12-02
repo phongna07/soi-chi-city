@@ -312,3 +312,78 @@ def test_web_music_endpoints_and_default_enabled_video(tmp_path: Path, monkeypat
     assert r.status_code == 200
     assert captured_calls[-1]["music_enabled"] is False
     assert r.json()["music"] is None
+
+
+@pytest.mark.asyncio
+async def test_generate_video_passes_randomized_music_start_offset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from threads_extract import video as video_mod
+
+    folder = tmp_path / "OFF1"
+    folder.mkdir()
+    bg_file = tmp_path / "bg.mp4"
+    bg_file.write_bytes(b"bg")
+    bgm_file = tmp_path / "bgm.mp3"
+    bgm_file.write_bytes(b"bgm")
+    card_png = tmp_path / "card.png"
+    card_png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 20)
+
+    monkeypatch.setattr(video_mod.shutil, "which", lambda name: "/usr/bin/ffmpeg" if name == "ffmpeg" else None)
+    monkeypatch.setattr(video_mod, "pick_background", lambda *a, **kw: bg_file)
+    monkeypatch.setattr(video_mod, "probe_video", lambda p: (60.0, 1080, 1920))
+    monkeypatch.setattr(video_mod, "pick_music", lambda *a, **kw: bgm_file)
+    monkeypatch.setattr(video_mod, "probe_audio", lambda p: 120.0)
+    monkeypatch.setattr(video_mod.random, "uniform", lambda a, b: 17.5)
+
+    async def fake_render_cards(cards, out_dir, **kw):
+        return [(card_png, 960, 400) for _ in cards]
+
+    monkeypatch.setattr(video_mod, "render_cards_png", fake_render_cards)
+
+    captured_cmd_kwargs: dict = {}
+    orig_build = video_mod.build_ffmpeg_command
+
+    def spy_build(**kwargs):
+        captured_cmd_kwargs.update(kwargs)
+        return orig_build(**kwargs)
+
+    monkeypatch.setattr(video_mod, "build_ffmpeg_command", spy_build)
+
+    def fake_run(cmd, **kw):
+        Path(cmd[-1]).write_bytes(b"mp4data")
+
+        class _Proc:
+            returncode = 0
+            stdout = ""
+            stderr = ""
+
+        return _Proc()
+
+    monkeypatch.setattr(video_mod.subprocess, "run", fake_run)
+
+    class _FakeVieneu:
+        sample_rate = 48_000
+        _default_voice = "Trúc Ly"
+
+        def resolve_voice_name(self, name):
+            return "Trúc Ly"
+
+        def infer(self, text, voice):
+            return np.zeros(48_000, dtype=np.float32)
+
+    narrator = Narrator()
+    narrator._tts = _FakeVieneu()
+
+    res = await video_mod.generate_video(
+        {"shortcode": "OFF1", "author": "alice", "text": "xin chào", "replies": []},
+        folder,
+        narrator,
+        pace=1.0,
+        music_enabled=True,
+        music="bgm.mp3",
+    )
+    assert res.music == "bgm.mp3"
+    assert captured_cmd_kwargs["music_start_offset"] == pytest.approx(17.5)
+
+    cmd = orig_build(**captured_cmd_kwargs)
+    bgm_idx = cmd.index(str(bgm_file))
+    assert cmd[bgm_idx - 3 : bgm_idx] == ["-ss", "17.500", "-i"]

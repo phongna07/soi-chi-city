@@ -39,7 +39,7 @@ from .normalizer import (
 )
 from .parser import InvalidThreadsUrl, PostNotFound
 from .saver import attach_local_urls, save_post
-from .tts import DEFAULT_PACE, SAMPLE_VOICES, Narrator, prepare_text, slug
+from .tts import DEFAULT_PACE, SAMPLE_VOICES, Narrator, prepare_text, unique_voice_path
 from .video import generate_video
 
 OUTPUT_DIR = Path(os.environ.get("THREADS_OUTPUT_DIR", "output")).resolve()
@@ -107,6 +107,7 @@ class VideoRequest(BaseModel):
     expand_slang: bool = True
     use_ai: bool = False
     ai_model: str | None = None
+    custom_scripts: dict[str, str] | None = None  # optional pre-normalized / user-edited TTS scripts by shortcode
     music_enabled: bool = True
     music: str | None = None  # None or "random" = pick a random copyright-free TikTok track
     music_volume: float = DEFAULT_MUSIC_VOLUME
@@ -117,6 +118,7 @@ class NormalizeRequest(BaseModel):
     context: str | None = None
     shortcode: str | None = None
     reply_shortcodes: list[str] | None = None
+    include_ancestors: bool = False
     include_replies: bool = True
     model: str | None = None
 
@@ -195,8 +197,13 @@ def speak(req: SpeakRequest) -> dict:
     narrator: Narrator = app.state.narrator
     try:
         voice = narrator.resolve(req.voice)
-        name = f"{'thread-' if req.thread else ''}{slug(voice)}.wav"
-        out_path = OUTPUT_DIR / req.shortcode / "voices" / name
+        out_path = unique_voice_path(
+            OUTPUT_DIR / req.shortcode / "voices",
+            voice,
+            include_thread=req.thread,
+            pace=req.pace,
+            use_ai=req.use_ai,
+        )
         seconds = narrator.synthesize(
             text,
             voice,
@@ -207,7 +214,7 @@ def speak(req: SpeakRequest) -> dict:
         )
     except ValueError as e:
         raise HTTPException(400, str(e))
-    url = f"/output/{req.shortcode}/voices/{name}"
+    url = f"/output/{req.shortcode}/voices/{out_path.name}"
     record = store.record_audio(
         meta=meta,
         path=out_path,
@@ -274,6 +281,24 @@ async def normalize_endpoint(req: NormalizeRequest) -> dict:
         items: list[dict] = []
         used_model = req.model or ""
         with httpx.Client() as client:
+            if req.include_ancestors:
+                for anc in list(meta.get("ancestors") or []):
+                    atext = str(anc.get("text") or "")
+                    if not atext.strip():
+                        continue
+                    res = normalize_text_ai_detailed(atext, model=req.model, client=client)
+                    used_model = res.model
+                    items.append(
+                        {
+                            "kind": "ancestor",
+                            "shortcode": anc.get("shortcode"),
+                            "author": anc.get("author"),
+                            "raw": res.raw,
+                            "regex": prepare_text(res.raw),
+                            "normalized": res.normalized,
+                            "elapsed_s": round(res.elapsed_s, 2),
+                        }
+                    )
             if main_text.strip():
                 res = normalize_text_ai_detailed(main_text, model=req.model, client=client)
                 used_model = res.model
@@ -452,7 +477,7 @@ async def create_video(req: VideoRequest) -> dict:
     store = get_history_store()
     narrator: Narrator = app.state.narrator
     fetcher = getattr(app.state, "fetcher", None)
-    browser = getattr(fetcher, "_browser", None) if fetcher is not None else None
+    browser = await fetcher.ensure_browser() if fetcher is not None else None
     try:
         result = await generate_video(
             meta,
@@ -464,6 +489,7 @@ async def create_video(req: VideoRequest) -> dict:
             expand_slang=req.expand_slang,
             use_ai=req.use_ai,
             ai_model=req.ai_model,
+            custom_scripts=req.custom_scripts,
             include_ancestors=req.include_ancestors,
             reply_shortcodes=req.reply_shortcodes,
             background=req.background,

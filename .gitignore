@@ -8,3 +8,11 @@ assets/backgrounds/*.mov
 assets/backgrounds/*.webm
 assets/backgrounds/*.mkv
 assets/backgrounds/*.part
+assets/music/*.mp3
+assets/music/*.m4a
+assets/music/*.wav
+assets/music/*.ogg
+assets/music/*.flac
+assets/music/*.aac
+assets/music/*.opus
+assets/music/*.part

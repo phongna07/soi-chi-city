@@ -45,6 +45,11 @@ def test_prepare_text_strips_links_and_emoticons_and_joins_lines():
     assert prepare_text(raw) == "mới mua claude pro. xem đi. hay ghê!"
 
 
+def test_prepare_text_strips_unicode_emojis():
+    raw = "ê tụi bây ơi 😩😩 đi chơi 🔥🚀 không ❤️?"
+    assert prepare_text(raw) == "ê tụi bây ơi đi chơi không?"
+
+
 def test_prepare_text_can_keep_slang():
     assert prepare_text("t đi r", expand_slang=False) == "t đi r."
 
@@ -179,3 +184,17 @@ def test_web_voices_and_speak_use_project_defaults(tmp_path: Path, monkeypatch: 
     assert res["pace"] == 1.1
     assert res["url"] == "/output/ABC/voices/truc-ly.wav"
     assert res["seconds"] == pytest.approx(round(1.0 / 1.1, 1), abs=0.1)
+
+    # Subsequent calls with different pace, AI mode, or repeated defaults must NOT overwrite earlier wav files
+    res_repeat = web.speak(SpeakRequest(shortcode="ABC"))
+    assert res_repeat["url"] == "/output/ABC/voices/truc-ly-2.wav"
+
+    res_fast = web.speak(SpeakRequest(shortcode="ABC", pace=1.3))
+    assert res_fast["url"] == "/output/ABC/voices/truc-ly-1.3x.wav"
+
+    res_ai = web.speak(SpeakRequest(shortcode="ABC", use_ai=True))
+    assert res_ai["url"] == "/output/ABC/voices/truc-ly-ai.wav"
+
+    assert len({res["url"], res_repeat["url"], res_fast["url"], res_ai["url"]}) == 4
+    for u in (res["url"], res_repeat["url"], res_fast["url"], res_ai["url"]):
+        assert (tmp_path / u.removeprefix("/output/")).is_file()

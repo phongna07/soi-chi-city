@@ -240,7 +240,7 @@ def build_card_html(card: CardData, theme: Literal["light", "dark"] = "light", n
   html, body {{
     background: transparent;
     width: {CARD_WIDTH + CARD_PAD * 2}px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Segoe UI Emoji", "Apple Color Emoji", sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans", "Helvetica Neue", Arial, "Liberation Sans", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
     -webkit-font-smoothing: antialiased;
   }}
   .wrap {{
@@ -577,6 +577,10 @@ async def render_cards_png(
     own_pw = None
     own_browser = None
     active_browser = browser
+    if active_browser is not None:
+        is_conn = getattr(active_browser, "is_connected", None)
+        if callable(is_conn) and not is_conn():
+            active_browser = None
     if active_browser is None:
         own_pw = await async_playwright().start()
         own_browser = await own_pw.chromium.launch()

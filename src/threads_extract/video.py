@@ -9,17 +9,19 @@ import subprocess
 import tempfile
 import time
 import wave
+from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 import numpy as np
 from playwright.async_api import Browser
 
 from .backgrounds import pick_background, probe_video
 from .card_render import CardData, card_from_post_dict, render_cards_png
 from .music import DEFAULT_MUSIC_VOLUME, pick_music, probe_audio, validate_music_volume
-from .tts import DEFAULT_PACE, Narrator, prepare_text_for_tts, slug, validate_pace
+from .tts import DEFAULT_PACE, Narrator, prepare_text, prepare_text_for_tts, slug, validate_pace
 
 VIDEO_WIDTH = 1080
 VIDEO_HEIGHT = 1920
@@ -173,6 +175,20 @@ def select_entries(
     return items
 
 
+def _lookup_custom_script(
+    custom_scripts: dict[str, str] | None,
+    kind: Literal["ancestor", "post", "reply"],
+    shortcode: str,
+) -> str | None:
+    if not custom_scripts or not shortcode:
+        return None
+    for key in (f"{kind}:{shortcode}", shortcode):
+        val = custom_scripts.get(key)
+        if isinstance(val, str) and val.strip():
+            return prepare_text(val, expand_slang=False)
+    return None
+
+
 def _synthesize_timeline(
     narrator: Narrator,
     items: list[tuple[Literal["ancestor", "post", "reply"], dict[str, Any], CardData]],
@@ -184,6 +200,7 @@ def _synthesize_timeline(
     use_ai: bool = False,
     ai_model: str | None = None,
     ai_fallback: bool = True,
+    custom_scripts: dict[str, str] | None = None,
 ) -> tuple[list[VideoSegment], np.ndarray, int, str, str]:
     """Synthesize each segment's audio and build the combined mono track + exact scene timestamps."""
     resolved_main = narrator.resolve(voice)
@@ -197,23 +214,33 @@ def _synthesize_timeline(
         tuple[Literal["ancestor", "post", "reply"], dict[str, Any], CardData, str, str, np.ndarray | None]
     ] = []
 
-    for kind, entry, card in items:
-        seg_voice = resolved_comment if kind == "reply" else resolved_main
-        ctx = main_context if kind == "reply" else None
-        script = prepare_text_for_tts(
-            entry.get("text") or "",
-            expand_slang=expand_slang,
-            use_ai=use_ai,
-            context=ctx,
-            ai_model=ai_model,
-            ai_fallback=ai_fallback,
-        )
-        if script:
-            _, audio, sample_rate = narrator.synthesize_audio(script, seg_voice, expand_slang=False, pace=rate)
-            sr = sample_rate
-            raw_clips.append((kind, entry, card, seg_voice, script, np.asarray(audio, dtype=np.float32)))
-        else:
-            raw_clips.append((kind, entry, card, seg_voice, "", None))
+    with ExitStack() as stack:
+        ai_client: httpx.Client | None = None
+        for kind, entry, card in items:
+            seg_voice = resolved_comment if kind == "reply" else resolved_main
+            shortcode = str(entry.get("shortcode") or "")
+            override = _lookup_custom_script(custom_scripts, kind, shortcode)
+            if override is not None:
+                script = override
+            else:
+                ctx = main_context if kind == "reply" else None
+                if use_ai and ai_client is None and str(entry.get("text") or "").strip():
+                    ai_client = stack.enter_context(httpx.Client())
+                script = prepare_text_for_tts(
+                    entry.get("text") or "",
+                    expand_slang=expand_slang,
+                    use_ai=use_ai,
+                    context=ctx,
+                    ai_model=ai_model,
+                    ai_fallback=ai_fallback,
+                    ai_client=ai_client,
+                )
+            if script:
+                _, audio, sample_rate = narrator.synthesize_audio(script, seg_voice, expand_slang=False, pace=rate)
+                sr = sample_rate
+                raw_clips.append((kind, entry, card, seg_voice, script, np.asarray(audio, dtype=np.float32)))
+            else:
+                raw_clips.append((kind, entry, card, seg_voice, "", None))
 
     if sr is None:
         sr = 48_000
@@ -398,6 +425,7 @@ async def generate_video(
     use_ai: bool = False,
     ai_model: str | None = None,
     ai_fallback: bool = True,
+    custom_scripts: dict[str, str] | None = None,
     include_ancestors: bool = False,
     reply_shortcodes: list[str] | None = None,
     max_replies: int = 0,
@@ -458,6 +486,7 @@ async def generate_video(
         use_ai=use_ai,
         ai_model=ai_model,
         ai_fallback=ai_fallback,
+        custom_scripts=custom_scripts,
     )
     total_duration = len(full_audio) / sr
 
@@ -477,6 +506,10 @@ async def generate_video(
     start_offset = 0.0
     if bg_duration is not None and bg_duration > total_duration + 2.0:
         start_offset = random.uniform(0.0, bg_duration - total_duration - 1.0)
+
+    music_start_offset = 0.0
+    if music_path is not None and music_duration is not None and music_duration > total_duration + 2.0:
+        music_start_offset = random.uniform(0.0, music_duration - total_duration - 1.0)
 
     with tempfile.TemporaryDirectory(prefix="threads-video-") as tmp:
         tmp_dir = Path(tmp)
@@ -505,6 +538,7 @@ async def generate_video(
             music_path=music_path,
             music_duration=music_duration,
             music_volume=resolved_music_vol,
+            music_start_offset=music_start_offset,
         )
 
         def _run_ffmpeg() -> None:

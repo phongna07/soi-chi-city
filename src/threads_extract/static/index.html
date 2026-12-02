@@ -181,10 +181,17 @@
   .timeline .ts { font-family:ui-monospace, monospace; font-size:12px; color:var(--brand); font-weight:600; margin-right:6px; }
   .timeline .spoken { display:block; margin-top:3px; font-size:12px; color:var(--ok); }
   .ai-preview { margin-top:10px; display:flex; flex-direction:column; gap:8px; }
+  .ai-note { font-size:12px; color:var(--muted); margin:0; }
   .ai-row { padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:var(--soft); font-size:13px; }
-  .ai-row .ai-head { font-weight:700; margin-bottom:4px; display:flex; justify-content:space-between; gap:8px; }
-  .ai-row .ai-raw { color:var(--muted); margin-bottom:4px; }
+  .ai-row .ai-head { font-weight:700; margin-bottom:4px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+  .ai-row .ai-head-right { display:inline-flex; align-items:center; gap:6px; }
+  .ai-row .ai-raw { color:var(--muted); margin-bottom:6px; font-size:12px; }
   .ai-row .ai-out { color:var(--fg); font-weight:500; }
+  .ai-edit {
+    width:100%; min-height:58px; padding:8px 10px; border:1px solid var(--line); border-radius:8px;
+    background:var(--card); color:var(--fg); font:inherit; font-size:13px; line-height:1.45; resize:vertical;
+  }
+  .ai-edit:focus { outline:2px solid color-mix(in srgb, var(--brand) 45%, transparent); border-color:var(--brand); }
   .dl-btn {
     display:inline-flex; align-items:center; gap:6px; padding:7px 12px; border-radius:8px;
     background:var(--accent); color:var(--bg); text-decoration:none; font-size:12px; font-weight:600;
@@ -336,6 +343,7 @@ let currentPost = null;
 let selectedReplyOrder = []; // Ordered list of reply shortcodes for video appearance & narration
 let replyByCode = new Map();
 let replyRankByCode = new Map();
+let aiScriptOverrides = new Map(); // key `${kind}:${shortcode}` -> { ai, text }
 
 async function extract(url) {
   $("go").disabled = true;
@@ -496,6 +504,7 @@ function render(p, preset = null) {
     }
   });
   selectedReplyOrder = [];
+  aiScriptOverrides = new Map();
 
   const media = mediaHtml(p.media);
   const ancs = p.ancestors || [];
@@ -1071,11 +1080,13 @@ async function setupVoiceAndVideo(p, preset = null) {
     $("aiPreview").innerHTML = "";
     try {
       const codes = selectedReplyCodes();
+      const incAnc = !!$("vidAncestors")?.checked;
       const r = await fetch("/api/normalize", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify({
           shortcode: p.shortcode,
+          include_ancestors: incAnc,
           include_replies: codes.length > 0,
           reply_shortcodes: codes,
         }),
@@ -1083,18 +1094,64 @@ async function setupVoiceAndVideo(p, preset = null) {
       const d = await r.json();
       if (!r.ok) throw new Error(d.detail || r.statusText);
       const items = d.items || [];
-      $("vidStatus").textContent = `Normalized ${items.length} segment(s) with ${d.model} (in exact playback order).`;
+      $("vidStatus").textContent = `Normalized ${items.length} segment(s) with ${d.model}. Edit any script below if needed — Generate Video will reuse these scripts directly.`;
+      let ancIdx = 0;
       let replyIdx = 0;
+      const totalAncs = items.filter(it => it.kind === "ancestor").length;
       const totalReplies = items.filter(it => it.kind === "reply").length;
-      $("aiPreview").innerHTML = items.map(it => {
-        const label = it.kind === "post" ? "Post" : `Comment ${++replyIdx}/${totalReplies}`;
+
+      const noteHtml = items.length
+        ? `<p class="ai-note">✏️ Editable TTS scripts — Generate Video reuses these scripts without calling Ollama again.</p>`
+        : "";
+      $("aiPreview").innerHTML = noteHtml + items.map(it => {
+        const key = `${it.kind}:${it.shortcode || ""}`;
+        aiScriptOverrides.set(key, { ai: it.normalized, text: it.normalized });
+        let label = "Post";
+        if (it.kind === "ancestor") label = `Thread ${++ancIdx}/${totalAncs}`;
+        else if (it.kind === "reply") label = `Comment ${++replyIdx}/${totalReplies}`;
         return `
-        <div class="ai-row">
-          <div class="ai-head"><span>${label} · @${esc(it.author)}</span><span class="pill">${it.elapsed_s}s</span></div>
+        <div class="ai-row" data-script-row="${esc(key)}">
+          <div class="ai-head">
+            <span>${label} · @${esc(it.author)}</span>
+            <span class="ai-head-right">
+              <span class="pill brand hidden" data-edited-pill="${esc(key)}">Edited</span>
+              <button type="button" class="secondary xs hidden" data-reset-script="${esc(key)}" title="Restore AI suggestion">Reset</button>
+              <span class="pill">${it.elapsed_s}s</span>
+            </span>
+          </div>
           <div class="ai-raw">Gốc: ${esc(it.raw)}</div>
-          <div class="ai-out">Đọc TTS: ${esc(it.normalized)}</div>
+          <textarea class="ai-edit" data-script-key="${esc(key)}" rows="2">${esc(it.normalized)}</textarea>
         </div>`;
       }).join("");
+
+      $("aiPreview").querySelectorAll(".ai-edit").forEach(ta => {
+        const key = ta.dataset.scriptKey;
+        const syncState = () => {
+          const entry = aiScriptOverrides.get(key);
+          if (!entry) return;
+          entry.text = ta.value;
+          const modified = entry.text.trim() !== entry.ai.trim();
+          const row = ta.closest(".ai-row");
+          row?.querySelector("[data-edited-pill]")?.classList.toggle("hidden", !modified);
+          row?.querySelector("[data-reset-script]")?.classList.toggle("hidden", !modified);
+        };
+        ta.addEventListener("input", syncState);
+      });
+      $("aiPreview").querySelectorAll("[data-reset-script]").forEach(rbtn => {
+        rbtn.addEventListener("click", () => {
+          const key = rbtn.dataset.resetScript;
+          const entry = aiScriptOverrides.get(key);
+          if (!entry) return;
+          const row = rbtn.closest(".ai-row");
+          const ta = row?.querySelector(".ai-edit");
+          if (ta) {
+            ta.value = entry.ai;
+            entry.text = entry.ai;
+            row?.querySelector("[data-edited-pill]")?.classList.add("hidden");
+            rbtn.classList.add("hidden");
+          }
+        });
+      });
     } catch (e) {
       $("vidStatus").className = "status err";
       $("vidStatus").textContent = e.message;
@@ -1203,6 +1260,16 @@ async function setupVoiceAndVideo(p, preset = null) {
     $("vidStatus").className = "status";
     $("vidStatus").textContent = "Synthesizing Vietnamese voice, rendering Threads UI cards, and compositing Minecraft video…";
     try {
+      const useAi = !!$("vidAi")?.checked;
+      const customScripts = {};
+      for (const [key, entry] of aiScriptOverrides.entries()) {
+        const val = (entry?.text || "").trim();
+        if (!val) continue;
+        const edited = val !== (entry?.ai || "").trim();
+        if (useAi || edited) {
+          customScripts[key] = val;
+        }
+      }
       const payload = {
         shortcode: p.shortcode,
         voice: $("vidVoice").value,
@@ -1213,7 +1280,8 @@ async function setupVoiceAndVideo(p, preset = null) {
         background: $("vidBg").value || "random",
         theme: $("vidTheme").value,
         expand_slang: !!$("vidSlang").checked,
-        use_ai: !!$("vidAi")?.checked,
+        use_ai: useAi,
+        custom_scripts: Object.keys(customScripts).length ? customScripts : null,
         music_enabled: !!$("vidMusicEnabled")?.checked,
         music: $("vidMusic")?.value || "random",
         music_volume: Number($("vidMusicVol")?.value || 18) / 100,

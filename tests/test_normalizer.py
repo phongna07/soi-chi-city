@@ -208,3 +208,136 @@ def test_web_ai_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     data = r.json()
     assert data["model"] == "qwen3.5:9b"
     assert data["items"][0]["normalized"] == "Tao đang nghe cái gì vậy?"
+
+
+def test_video_timeline_uses_custom_scripts_and_reuses_single_http_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    seen_clients: list[object] = []
+    seen_texts: list[str] = []
+
+    def fake_norm(text: str, *, context: str | None = None, model: str | None = None, client=None, **kw) -> str:
+        seen_clients.append(client)
+        seen_texts.append(text)
+        return f"AI:{text}"
+
+    monkeypatch.setattr("threads_extract.normalizer.normalize_text_ai", fake_norm)
+
+    meta = {
+        "shortcode": "P1",
+        "author": "op",
+        "text": "t đi date",
+        "replies": [
+            {"shortcode": "R1", "author": "u1", "text": "cmt 1"},
+            {"shortcode": "R2", "author": "u2", "text": "cmt 2"},
+        ],
+    }
+    items = select_entries(meta, tmp_path, reply_shortcodes=["R1", "R2"])
+    narrator = Narrator()
+    fake_tts = _FakeVieneu()
+    narrator._tts = fake_tts
+
+    segments, _, _, _, _ = _synthesize_timeline(
+        narrator,
+        items,
+        voice="Trúc Ly",
+        comment_voice=None,
+        pace=1.0,
+        expand_slang=True,
+        use_ai=True,
+        custom_scripts={"post:P1": "Tao đã chỉnh tay kịch bản bài chính."},
+    )
+    # Post used custom script directly (not sent to Ollama); R1 & R2 shared one httpx.Client
+    assert seen_texts == ["cmt 1", "cmt 2"]
+    assert len(seen_clients) == 2
+    assert isinstance(seen_clients[0], httpx.Client)
+    assert seen_clients[0] is seen_clients[1]
+    assert [s.spoken_text for s in segments] == [
+        "Tao đã chỉnh tay kịch bản bài chính.",
+        "AI:cmt 1",
+        "AI:cmt 2",
+    ]
+
+
+def test_web_normalize_supports_ancestors_and_video_forwards_custom_scripts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from fastapi.testclient import TestClient
+    from threads_extract import web
+    from threads_extract.normalizer import NormalizeResult
+    from threads_extract.video import VideoResult
+
+    out_dir = tmp_path / "output"
+    out_dir.mkdir()
+    monkeypatch.delenv("THREADS_HISTORY_DB", raising=False)
+    monkeypatch.setattr(web, "OUTPUT_DIR", out_dir)
+    web._HISTORY_STORES.clear()
+
+    post_dir = out_dir / "P99"
+    post_dir.mkdir()
+    (post_dir / "post.json").write_text(
+        json.dumps(
+            {
+                "shortcode": "P99",
+                "author": "op",
+                "text": "bài chính",
+                "ancestors": [{"shortcode": "A1", "author": "root", "text": "bài gốc"}],
+                "replies": [{"shortcode": "R1", "author": "c1", "text": "bình luận"}],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        web,
+        "normalize_text_ai_detailed",
+        lambda text, context=None, model=None, client=None: NormalizeResult(
+            raw=text, normalized=f"OK:{text}", model="qwen3.5:9b", elapsed_s=0.1, eval_tokens=5
+        ),
+    )
+
+    captured: dict = {}
+
+    async def fake_generate_video(meta_arg, folder, narrator_arg, **kwargs):
+        captured.update(kwargs)
+        vdir = folder / "videos"
+        vdir.mkdir(parents=True, exist_ok=True)
+        mp4 = vdir / "out.mp4"
+        mp4.write_bytes(b"mp4")
+        return VideoResult(
+            path=mp4,
+            filename=mp4.name,
+            duration=2.0,
+            width=1080,
+            height=1920,
+            voice="Trúc Ly",
+            comment_voice="Trúc Ly",
+            pace=1.1,
+            theme="light",
+            background="bg.mp4",
+            segments=[],
+        )
+
+    web.app.state.narrator = Narrator()
+    web.app.state.fetcher = None
+    monkeypatch.setattr(web, "generate_video", fake_generate_video)
+
+    client = TestClient(web.app)
+    r = client.post(
+        "/api/normalize",
+        json={"shortcode": "P99", "include_ancestors": True, "include_replies": True, "reply_shortcodes": ["R1"]},
+    )
+    assert r.status_code == 200
+    assert [(it["kind"], it["shortcode"]) for it in r.json()["items"]] == [
+        ("ancestor", "A1"),
+        ("post", "P99"),
+        ("reply", "R1"),
+    ]
+
+    r = client.post(
+        "/api/video",
+        json={
+            "shortcode": "P99",
+            "use_ai": True,
+            "custom_scripts": {"post:P99": "Kịch bản đã sửa"},
+        },
+    )
+    assert r.status_code == 200
+    assert captured["custom_scripts"] == {"post:P99": "Kịch bản đã sửa"}
