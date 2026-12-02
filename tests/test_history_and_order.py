@@ -332,13 +332,46 @@ def test_web_history_posts_and_ordered_endpoints(tmp_path: Path, monkeypatch: py
     vdata = r.json()
     assert captured_order == ["R3", "R1", "R2"]
     assert vdata["reply_shortcodes"] == ["R3", "R1", "R2"]
+    assert vdata["download_url"] == "/api/download/POST123/videos/test-clip.mp4"
     assert isinstance(vdata["history_id"], int)
 
-    # 5. /api/speak also records audio clip to SQLite history
+    # 4b. /api/download serves video with attachment + octet-stream + nosniff (iOS Safari fix)
+    r_dl = client.get(vdata["download_url"])
+    assert r_dl.status_code == 200
+    assert r_dl.content == b"mp4bytes"
+    assert r_dl.headers["content-type"] == "application/octet-stream"
+    assert 'attachment; filename="test-clip.mp4"' in r_dl.headers["content-disposition"]
+    assert r_dl.headers["x-content-type-options"] == "nosniff"
+    assert r_dl.headers["cache-control"] == "no-store"
+
+    r_head = client.head(vdata["download_url"])
+    assert r_head.status_code == 200
+    assert r_head.headers["content-type"] == "application/octet-stream"
+    assert 'attachment; filename="test-clip.mp4"' in r_head.headers["content-disposition"]
+
+    # Security: refuse DB, JSON, missing files, and path traversal / escaping symlinks
+    assert client.get("/api/download/history.db").status_code == 404
+    assert client.get("/api/download/POST123/post.json").status_code == 404
+    assert client.get("/api/download/POST123/videos/missing.mp4").status_code == 404
+    assert client.get("/api/download/../../etc/passwd").status_code == 404
+    secret_mp4 = tmp_path / "secret.mp4"
+    secret_mp4.write_bytes(b"secret")
+    escape_link = post_dir / "videos" / "escape.mp4"
+    escape_link.symlink_to(secret_mp4)
+    assert client.get("/api/download/POST123/videos/escape.mp4").status_code == 404
+    escape_link.unlink()
+
+    # 5. /api/speak also records audio clip to SQLite history and exposes download_url
     r = client.post("/api/speak", json={"shortcode": "POST123", "voice": "Trúc Ly", "pace": 1.0})
     assert r.status_code == 200
     sdata = r.json()
     assert isinstance(sdata["history_id"], int)
+    assert sdata["download_url"].startswith("/api/download/POST123/voices/")
+    r_wav = client.get(sdata["download_url"])
+    assert r_wav.status_code == 200
+    assert r_wav.content == b"RIFFWAVE"
+    assert r_wav.headers["content-type"] == "application/octet-stream"
+    assert "attachment;" in r_wav.headers["content-disposition"]
 
     # 6. /api/history lists both clips with accurate counts & metadata
     r = client.get("/api/history")
@@ -351,6 +384,7 @@ def test_web_history_posts_and_ordered_endpoints(tmp_path: Path, monkeypatch: py
     assert r_vid.status_code == 200
     v_entry = r_vid.json()["items"][0]
     assert v_entry["id"] == vdata["history_id"]
+    assert v_entry["download_url"] == "/api/download/POST123/videos/test-clip.mp4"
     assert v_entry["reply_shortcodes"] == ["R3", "R1", "R2"]
     assert v_entry["file_exists"] is True
     assert v_entry["post_available"] is True

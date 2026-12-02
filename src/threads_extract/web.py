@@ -51,6 +51,16 @@ MUSIC_DIR = default_music_dir()
 MUSIC_DIR.mkdir(parents=True, exist_ok=True)
 _INDEX = (Path(__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
 _HISTORY_STORES: dict[Path, HistoryStore] = {}
+_DOWNLOADABLE_SUFFIXES = frozenset(
+    {".mp4", ".mov", ".webm", ".mkv", ".wav", ".mp3", ".m4a", ".ogg", ".flac", ".aac", ".jpg", ".jpeg", ".png", ".webp"}
+)
+
+
+def _download_url_for(rel_url: str) -> str:
+    prefix = "/output/"
+    if rel_url.startswith(prefix):
+        return f"/api/download/{rel_url[len(prefix):]}"
+    return rel_url
 
 
 def get_history_store() -> HistoryStore:
@@ -140,6 +150,29 @@ class YoutubeMusicRequest(BaseModel):
 @app.get("/", response_class=HTMLResponse)
 async def index() -> str:
     return _INDEX
+
+
+@app.api_route("/api/download/{file_path:path}", methods=["GET", "HEAD"])
+def download_output_file(file_path: str) -> FileResponse:
+    """Force-download an output media file (prevents iOS Safari from opening fullscreen AVPlayer)."""
+    root = OUTPUT_DIR.resolve()
+    candidate = (root / file_path).resolve()
+    if (
+        not candidate.is_relative_to(root)
+        or not candidate.is_file()
+        or candidate.suffix.lower() not in _DOWNLOADABLE_SUFFIXES
+    ):
+        raise HTTPException(404, "File not found")
+    return FileResponse(
+        candidate,
+        media_type="application/octet-stream",
+        filename=candidate.name,
+        content_disposition_type="attachment",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @app.post("/api/extract")
@@ -235,6 +268,7 @@ def speak(req: SpeakRequest) -> dict:
         "pace": req.pace,
         "seconds": round(seconds, 1),
         "url": url,
+        "download_url": _download_url_for(url),
     }
 
 

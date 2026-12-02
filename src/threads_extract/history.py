@@ -183,6 +183,12 @@ class ClipRecord:
             # video lives in output/<code>/videos/<file>, audio in output/<code>/voices/<file>
             post_available = (Path(self.path).parent.parent / "post.json").is_file()
 
+        download_url = (
+            f"/api/download/{self.url[len('/output/'):]}"
+            if self.url.startswith("/output/")
+            else self.url
+        )
+
         return {
             "id": self.id,
             "kind": self.kind,
@@ -193,6 +199,7 @@ class ClipRecord:
             "post_text": self.post_text,
             "filename": self.filename,
             "url": self.url,
+            "download_url": download_url,
             "path": self.path,
             "file_size": size,
             "size_mb": round(size / (1024 * 1024), 2) if size is not None else None,

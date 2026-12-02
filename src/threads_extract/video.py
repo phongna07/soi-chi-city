@@ -90,6 +90,7 @@ class VideoResult:
     def to_dict(self, shortcode: str) -> dict[str, Any]:
         return {
             "url": f"/output/{shortcode}/videos/{self.filename}",
+            "download_url": f"/api/download/{shortcode}/videos/{self.filename}",
             "filename": self.filename,
             "path": str(self.path),
             "duration": round(self.duration, 1),

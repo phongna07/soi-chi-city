@@ -205,10 +205,13 @@
     display:grid; grid-template-columns: 220px minmax(0, 1fr); gap:16px; align-items:start;
     padding:14px 0 4px; border-top:1px solid var(--line); margin-top:12px;
   }
-  @media (max-width: 620px) { .video-card { grid-template-columns: 1fr; } }
   .video-card video {
     width:100%; aspect-ratio:9/16; border-radius:12px; background:#000;
     box-shadow:0 8px 24px rgba(0,0,0,0.22);
+  }
+  @media (max-width: 620px) {
+    .video-card { grid-template-columns: 1fr; gap:12px; }
+    .video-card video, .video-card .video-missing { width:min(100%, 260px); margin:0 auto; display:block; }
   }
   .video-missing {
     width:100%; aspect-ratio:9/16; border-radius:12px; background:var(--soft); border:1px dashed var(--line);
@@ -234,9 +237,18 @@
   }
   .ai-edit:focus { outline:2px solid color-mix(in srgb, var(--brand) 45%, transparent); border-color:var(--brand); }
   .dl-btn {
-    display:inline-flex; align-items:center; gap:6px; padding:7px 12px; border-radius:8px;
-    background:var(--accent); color:var(--bg); text-decoration:none; font-size:12px; font-weight:600;
+    display:inline-flex; align-items:center; justify-content:center; gap:6px;
+    padding:8px 14px; border-radius:9px;
+    background:var(--brand); color:#fff; text-decoration:none;
+    font-size:13px; font-weight:600; line-height:1.2; cursor:pointer; border:0;
   }
+  .dl-btn:hover { filter:brightness(1.06); }
+  .dl-btn.sm { padding:5px 10px; font-size:12px; border-radius:8px; }
+  .share-btn { padding:8px 13px; font-size:13px; border-radius:9px; line-height:1.2; }
+  .share-btn.ready { background:var(--ok); color:#fff; border-color:var(--ok); font-weight:600; }
+  .video-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin:0 0 10px; }
+  .share-note { font-size:12px; color:var(--muted); margin:0 0 10px; }
+  .share-note.err { color:var(--danger); }
 
   /* Voice-only card */
   .voice .controls { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:10px; }
@@ -363,6 +375,152 @@ function fmtSec(s) {
   return `${m}:${r}`;
 }
 
+function toDownloadUrl(url) {
+  const s = String(url || "");
+  if (s.startsWith("/output/")) return `/api/download/${s.slice("/output/".length)}`;
+  return s;
+}
+
+const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent)
+  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+let _canShareVideo = null;
+function canShareVideoFiles() {
+  if (_canShareVideo !== null) return _canShareVideo;
+  if (typeof navigator === "undefined" || typeof navigator.share !== "function"
+      || typeof navigator.canShare !== "function" || typeof File !== "function") {
+    _canShareVideo = false;
+    return false;
+  }
+  try {
+    const probe = new File([new Uint8Array(1)], "clip.mp4", { type: "video/mp4" });
+    _canShareVideo = navigator.canShare({ files: [probe] });
+  } catch {
+    _canShareVideo = false;
+  }
+  return _canShareVideo;
+}
+
+let cachedShareEntry = null; // keep at most 1 video File in memory to stay light on mobile Safari
+
+async function fetchVideoFileForShare(videoUrl, filename, onProgress) {
+  if (cachedShareEntry && cachedShareEntry.url === videoUrl) {
+    return cachedShareEntry.file;
+  }
+  cachedShareEntry = null;
+  const res = await fetch(videoUrl);
+  if (!res.ok) throw new Error(`Could not load video (HTTP ${res.status})`);
+  const total = Number(res.headers.get("content-length") || 0);
+  let blob;
+  if (res.body && typeof res.body.getReader === "function") {
+    const reader = res.body.getReader();
+    const chunks = [];
+    let received = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      received += value.byteLength;
+      if (onProgress) onProgress(received, total);
+    }
+    blob = new Blob(chunks, { type: "video/mp4" });
+    chunks.length = 0;
+  } else {
+    blob = await res.blob();
+  }
+  const safeName = filename && filename.toLowerCase().endsWith(".mp4") ? filename : `${filename || "video"}.mp4`;
+  const file = new File([blob], safeName, { type: "video/mp4" });
+  cachedShareEntry = { url: videoUrl, file };
+  return file;
+}
+
+function wireShareButtons(root) {
+  if (!root) return;
+  root.querySelectorAll("[data-share-url]").forEach(btn => {
+    const defaultLabel = IS_IOS ? "↗ Save to Photos" : "↗ Share";
+    btn.addEventListener("click", async () => {
+      const videoUrl = btn.dataset.shareUrl;
+      const filename = btn.dataset.shareFilename || "video.mp4";
+      const card = btn.closest(".video-meta") || btn.parentElement;
+      const noteEl = card?.querySelector(".share-note");
+      const setNote = (msg, isErr = false) => {
+        if (!noteEl) return;
+        noteEl.className = isErr ? "share-note err" : "share-note";
+        noteEl.textContent = msg;
+        noteEl.classList.toggle("hidden", !msg);
+      };
+
+      // Fast path: already fetched into memory, call navigator.share synchronously within tap gesture
+      if (cachedShareEntry && cachedShareEntry.url === videoUrl) {
+        try {
+          await navigator.share({ files: [cachedShareEntry.file], title: filename });
+          btn.classList.remove("ready");
+          btn.textContent = defaultLabel;
+          setNote(IS_IOS ? "iPhone tip: Download saves to Files → Downloads. Save to Photos opens the Share Sheet → tap Save Video." : "");
+        } catch (err) {
+          if (err?.name !== "AbortError") {
+            setNote("Could not open Share Sheet — use Download MP4 instead.", true);
+          }
+          btn.classList.remove("ready");
+          btn.textContent = defaultLabel;
+        }
+        return;
+      }
+
+      btn.disabled = true;
+      btn.classList.remove("ready");
+      btn.textContent = "Preparing…";
+      setNote("");
+      try {
+        const file = await fetchVideoFileForShare(videoUrl, filename, (got, total) => {
+          const gotMb = (got / (1024 * 1024)).toFixed(1);
+          if (total > 0) {
+            const totMb = (total / (1024 * 1024)).toFixed(1);
+            btn.textContent = `Preparing ${gotMb}/${totMb} MB…`;
+          } else {
+            btn.textContent = `Preparing ${gotMb} MB…`;
+          }
+        });
+        btn.disabled = false;
+        try {
+          await navigator.share({ files: [file], title: filename });
+          btn.textContent = defaultLabel;
+          setNote(IS_IOS ? "iPhone tip: Download saves to Files → Downloads. Save to Photos opens the Share Sheet → tap Save Video." : "");
+        } catch (err) {
+          if (err?.name === "AbortError") {
+            btn.textContent = defaultLabel;
+          } else if (err?.name === "NotAllowedError") {
+            // iOS Safari transient user activation expired while downloading the large MP4;
+            // file is now cached in memory so the next tap opens the Share Sheet immediately.
+            btn.textContent = IS_IOS ? "↗ Tap to Save to Photos" : "↗ Tap to Share";
+            btn.classList.add("ready");
+            setNote("Video ready — tap the green button again, then choose \"Save Video\".");
+          } else {
+            btn.textContent = defaultLabel;
+            setNote("Share failed on this browser — tap Download MP4 instead.", true);
+          }
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.textContent = defaultLabel;
+        setNote(err?.message || "Failed to prepare video — tap Download MP4 instead.", true);
+      }
+    });
+  });
+}
+
+function shareButtonHtml(videoUrl, filename) {
+  if (!canShareVideoFiles()) return "";
+  const label = IS_IOS ? "↗ Save to Photos" : "↗ Share";
+  const tip = IS_IOS ? "Open iOS Share Sheet → tap Save Video" : "Share video file";
+  return `<button type="button" class="secondary share-btn" data-share-url="${esc(videoUrl)}" data-share-filename="${esc(filename)}" title="${esc(tip)}">${label}</button>`;
+}
+
+function iosDownloadNoteHtml() {
+  if (!IS_IOS) return `<p class="share-note hidden"></p>`;
+  return `<p class="share-note">iPhone tip: <strong>Download MP4</strong> saves to Files → Downloads. <strong>Save to Photos</strong> opens Share Sheet → tap <em>Save Video</em>.</p>`;
+}
+
 /* ==================== TAB NAVIGATION ==================== */
 let activeTab = "studio";
 function switchTab(tab) {
@@ -443,7 +601,7 @@ function statsHtml(p) {
 
 function mediaHtml(list) {
   return (list || []).map(m => m.type === "video"
-    ? `<video src="${esc(m.local_url || m.url)}" controls poster="${esc(m.local_thumbnail_url || "")}"></video>`
+    ? `<video src="${esc(m.local_url || m.url)}" controls playsinline webkit-playsinline poster="${esc(m.local_thumbnail_url || "")}"></video>`
     : `<a href="${esc(m.local_url || m.url)}" target="_blank"><img src="${esc(m.local_url || m.url)}" alt="${esc(m.alt_text)}"></a>`).join("");
 }
 
@@ -1551,20 +1709,24 @@ async function setupVoiceAndVideo(p, preset = null) {
       const voiceSummary = d.voice === d.comment_voice ? d.voice : `${d.voice} / comments: ${d.comment_voice}`;
       const musicAt = d.music_start != null ? ` @ ${fmtSec(d.music_start)}` : "";
       const musicPart = d.music ? ` · ♪ ${esc(d.music)}${musicAt} (${Math.round((d.music_volume || 0) * 100)}%)` : " · ♪ off";
+      const dlUrl = d.download_url || toDownloadUrl(d.url);
       const block = document.createElement("div");
       block.className = "video-card";
       block.innerHTML = `
-        <video controls playsinline preload="metadata" src="${esc(d.url)}?t=${Date.now()}"></video>
+        <video controls playsinline webkit-playsinline preload="metadata" src="${esc(d.url)}?t=${Date.now()}"></video>
         <div class="video-meta">
           <h3>${esc(d.filename)}</h3>
           <p class="meta-line">${d.duration}s · ${d.width}×${d.height} · ${esc(voiceSummary)} (${d.pace}x) · ${esc(d.theme)} card · bg: ${esc(d.background)}${musicPart}</p>
-          <ul class="timeline">${timeline}</ul>
-          <div class="row" style="margin:0">
-            <a class="dl-btn" href="${esc(d.url)}" download="${esc(d.filename)}">⬇ Download MP4</a>
+          <div class="video-actions">
+            <a class="dl-btn" href="${esc(dlUrl)}" download="${esc(d.filename)}">⬇ Download MP4</a>
+            ${shareButtonHtml(d.url, d.filename)}
             <button type="button" class="secondary sm" onclick="switchTab('history')">View in History →</button>
           </div>
+          ${iosDownloadNoteHtml()}
+          <ul class="timeline">${timeline}</ul>
         </div>`;
       $("videos").prepend(block);
+      wireShareButtons(block);
       block.querySelector("video")?.play().catch(() => {});
       refreshHistoryBadge();
     } catch (e) {
@@ -1586,7 +1748,9 @@ async function setupVoiceAndVideo(p, preset = null) {
       body: JSON.stringify({ shortcode: p.shortcode, voice, thread: !!$("whole")?.checked, pace, use_ai: !!$("vidAi")?.checked }) });
     const d = await r.json();
     if (!r.ok) { row.lastElementChild.outerHTML = `<div class="err">${esc(d.detail || r.statusText)}</div>`; return; }
-    row.lastElementChild.textContent = `${d.seconds}s · ${d.pace}x`;
+    const dlUrl = d.download_url || toDownloadUrl(d.url);
+    const wavName = (d.url || "").split("/").pop() || "voice.wav";
+    row.lastElementChild.innerHTML = `${d.seconds}s · ${d.pace}x <a class="dl-btn sm" style="margin-left:6px" href="${esc(dlUrl)}" download="${esc(wavName)}">⬇ WAV</a>`;
     row.insertAdjacentHTML("beforeend", `<audio controls preload="auto" src="${esc(d.url)}?t=${Date.now()}"></audio>`);
     refreshHistoryBadge();
     return row.querySelector("audio");
@@ -1699,9 +1863,11 @@ function renderHistoryCard(item) {
     !item.file_exists ? `<span class="pill warn">File missing</span>` : "",
   ].filter(Boolean).join("");
 
+  const dlUrl = item.download_url || toDownloadUrl(item.url);
   const actionsHtml = `
-    <div class="hist-actions" data-actions-for="${item.id}">
-      ${item.file_exists ? `<a class="dl-btn" href="${esc(item.url)}" download="${esc(item.filename)}">⬇ Download ${isVideo ? "MP4" : "WAV"}</a>` : ""}
+    <div class="hist-actions" data-actions-for="${item.id}" style="margin-bottom:${isVideo ? "10px" : "0"}">
+      ${item.file_exists ? `<a class="dl-btn" href="${esc(dlUrl)}" download="${esc(item.filename)}">⬇ Download ${isVideo ? "MP4" : "WAV"}</a>` : ""}
+      ${isVideo && item.file_exists ? shareButtonHtml(item.url, item.filename) : ""}
       ${item.post_available ? `<button type="button" class="secondary sm" data-load-post="${item.id}">↩ Load in Studio</button>` : ""}
       <button type="button" class="danger-btn sm" data-ask-del="${item.id}">🗑 Delete</button>
     </div>`;
@@ -1741,7 +1907,7 @@ function renderHistoryCard(item) {
     <article class="hist-card" data-hist-id="${item.id}">
       <div class="video-card">
         ${item.file_exists
-          ? `<video controls playsinline preload="metadata" src="${esc(item.url)}"></video>`
+          ? `<video controls playsinline webkit-playsinline preload="metadata" src="${esc(item.url)}"></video>`
           : `<div class="video-missing"><strong>File not found</strong><span>${esc(item.filename)}</span></div>`}
         <div class="video-meta">
           <div class="hist-top">
@@ -1755,8 +1921,9 @@ function renderHistoryCard(item) {
           <p class="author-sub" style="margin:0 0 6px">${esc(fmtIsoDate(item.created_at))}</p>
           ${item.post_text ? `<div class="hist-excerpt">${esc(item.post_text)}</div>` : ""}
           <p class="meta-line">${esc(metaBits)}</p>
-          ${timelineHtml}
           ${actionsHtml}
+          ${item.file_exists ? iosDownloadNoteHtml() : ""}
+          ${timelineHtml}
         </div>
       </div>
     </article>`;
@@ -1773,6 +1940,7 @@ function renderHistoryList() {
 
   listEl.innerHTML = histState.items.map(renderHistoryCard).join("");
   moreWrap.classList.toggle("hidden", histState.items.length >= histState.total);
+  wireShareButtons(listEl);
 
   const byId = new Map(histState.items.map(it => [String(it.id), it]));
 
