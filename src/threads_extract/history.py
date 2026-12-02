@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .backgrounds import probe_video
+from .music import DEFAULT_MUSIC_VOLUME
 
 if TYPE_CHECKING:
     from .video import VideoResult
@@ -38,6 +39,8 @@ CREATE TABLE IF NOT EXISTS clips (
     pace REAL NOT NULL DEFAULT 1.1,
     theme TEXT NOT NULL DEFAULT 'light',
     background TEXT NOT NULL DEFAULT '',
+    music TEXT NOT NULL DEFAULT '',
+    music_volume REAL NOT NULL DEFAULT 0.18,
     include_ancestors INTEGER NOT NULL DEFAULT 0,
     use_ai INTEGER NOT NULL DEFAULT 0,
     ai_model TEXT,
@@ -90,6 +93,8 @@ class ClipRecord:
     pace: float
     theme: str
     background: str
+    music: str
+    music_volume: float
     include_ancestors: bool
     use_ai: bool
     ai_model: str | None
@@ -101,6 +106,13 @@ class ClipRecord:
     def from_row(cls, row: sqlite3.Row) -> "ClipRecord":
         kind_raw = row["kind"]
         kind: ClipKind = "audio" if kind_raw == "audio" else "video"
+        keys = set(row.keys())
+        music_val = str(row["music"] or "") if "music" in keys else ""
+        music_vol_val = (
+            float(row["music_volume"])
+            if "music_volume" in keys and row["music_volume"] is not None
+            else (DEFAULT_MUSIC_VOLUME if music_val else 0.0)
+        )
         return cls(
             id=int(row["id"]),
             kind=kind,
@@ -121,6 +133,8 @@ class ClipRecord:
             pace=float(row["pace"] if row["pace"] is not None else 1.1),
             theme=str(row["theme"] or "light"),
             background=str(row["background"] or ""),
+            music=music_val,
+            music_volume=music_vol_val,
             include_ancestors=bool(row["include_ancestors"]),
             use_ai=bool(row["use_ai"]),
             ai_model=row["ai_model"],
@@ -184,6 +198,8 @@ class ClipRecord:
             "pace": self.pace,
             "theme": self.theme,
             "background": self.background,
+            "music": self.music,
+            "music_volume": self.music_volume,
             "include_ancestors": self.include_ancestors,
             "use_ai": self.use_ai,
             "ai_model": self.ai_model,
@@ -211,6 +227,11 @@ class HistoryStore:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(_SCHEMA_SQL)
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(clips)").fetchall()}
+            if "music" not in cols:
+                conn.execute("ALTER TABLE clips ADD COLUMN music TEXT NOT NULL DEFAULT ''")
+            if "music_volume" not in cols:
+                conn.execute(f"ALTER TABLE clips ADD COLUMN music_volume REAL NOT NULL DEFAULT {DEFAULT_MUSIC_VOLUME}")
 
     def add(
         self,
@@ -233,6 +254,8 @@ class HistoryStore:
         pace: float = 1.1,
         theme: str = "light",
         background: str = "",
+        music: str = "",
+        music_volume: float = 0.0,
         include_ancestors: bool = False,
         use_ai: bool = False,
         ai_model: str | None = None,
@@ -258,10 +281,10 @@ class HistoryStore:
                     kind, shortcode, post_url, author, author_name, post_text,
                     filename, rel_url, file_path, file_size,
                     duration, width, height,
-                    voice, comment_voice, pace, theme, background,
+                    voice, comment_voice, pace, theme, background, music, music_volume,
                     include_ancestors, use_ai, ai_model,
                     reply_shortcodes_json, segments_json, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     kind,
@@ -282,6 +305,8 @@ class HistoryStore:
                     float(pace),
                     theme,
                     background,
+                    music,
+                    float(music_volume),
                     1 if include_ancestors else 0,
                     1 if use_ai else 0,
                     ai_model,
@@ -331,6 +356,8 @@ class HistoryStore:
             pace=result.pace,
             theme=result.theme,
             background=result.background,
+            music=result.music or "",
+            music_volume=result.music_volume if result.music else 0.0,
             include_ancestors=include_ancestors,
             use_ai=use_ai,
             ai_model=ai_model if use_ai else None,
@@ -404,10 +431,10 @@ class HistoryStore:
                 "("
                 "lower(author) LIKE ? OR lower(author_name) LIKE ? OR lower(post_text) LIKE ? "
                 "OR lower(shortcode) LIKE ? OR lower(filename) LIKE ? OR lower(voice) LIKE ? "
-                "OR lower(comment_voice) LIKE ? OR lower(background) LIKE ?"
+                "OR lower(comment_voice) LIKE ? OR lower(background) LIKE ? OR lower(music) LIKE ?"
                 ")"
             )
-            params.extend([like] * 8)
+            params.extend([like] * 9)
 
         where_sql = f"WHERE {' AND '.join(where)}" if where else ""
         safe_limit = max(1, min(int(limit), 200))

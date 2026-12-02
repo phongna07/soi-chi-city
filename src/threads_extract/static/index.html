@@ -145,8 +145,13 @@
   /* Video Studio */
   .studio-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; margin-bottom:12px; }
   .field { display:flex; flex-direction:column; gap:4px; }
-  .field label { font-size:12px; color:var(--muted); font-weight:600; }
+  .field label { font-size:12px; color:var(--muted); font-weight:600; display:flex; justify-content:space-between; align-items:center; gap:6px; }
   .field select { width:100%; font-size:13px; padding:7px 9px; }
+  .field.disabled-field { opacity:.5; }
+  .music-select-row { display:flex; gap:6px; align-items:center; }
+  .music-select-row select { flex:1; min-width:0; }
+  .vol-wrap { display:flex; align-items:center; height:34px; }
+  .vol-wrap input[type="range"] { width:100%; accent-color:var(--brand); cursor:pointer; }
   .check-row { display:flex; gap:16px; flex-wrap:wrap; align-items:center; margin-bottom:12px; font-size:13px; color:var(--muted); }
   .check-row label { display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
   .bg-tools { margin:10px 0 12px; padding:10px 12px; border-radius:10px; background:var(--soft); display:none; }
@@ -511,8 +516,23 @@ function render(p, preset = null) {
 
     <div class="card" id="videoStudio">
       <div class="section-head">
-        <span class="section-title">🎬 Generate Video <span class="pill">9:16 · Minecraft + Threads UI + Voice</span></span>
-        <button type="button" class="secondary sm" id="toggleBgTools">+ Add Minecraft BG</button>
+        <span class="section-title">🎬 Generate Video <span class="pill">9:16 · Minecraft + Threads UI + Voice + BGM</span></span>
+        <div class="row" style="margin:0; gap:6px">
+          <button type="button" class="secondary sm" id="toggleMusicTools">+ Add Music</button>
+          <button type="button" class="secondary sm" id="toggleBgTools">+ Add Minecraft BG</button>
+        </div>
+      </div>
+
+      <div class="bg-tools" id="musicTools">
+        <div class="bg-tools-row" style="margin-bottom:8px">
+          <input type="text" id="musicYtUrl" placeholder="YouTube URL (leave blank to download a copyright-free TikTok lofi track)">
+          <button type="button" class="secondary sm" id="dlMusicYtBtn">Download track</button>
+        </div>
+        <div class="bg-tools-row">
+          <input type="file" id="musicFile" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.aac,.opus" style="font-size:13px">
+          <button type="button" class="secondary sm" id="uploadMusicBtn">Upload music</button>
+        </div>
+        <div id="musicStatus" class="status" style="margin:6px 0 0"></div>
       </div>
 
       <div class="bg-tools" id="bgTools">
@@ -558,9 +578,24 @@ function render(p, preset = null) {
             <option value="dark">Dark (Threads Dark)</option>
           </select>
         </div>
+        <div class="field" id="vidMusicField">
+          <label for="vidMusic">Background music <span class="pill ok" style="font-weight:600">No Copyright</span></label>
+          <div class="music-select-row">
+            <select id="vidMusic"><option value="random">Loading tracks…</option></select>
+            <button type="button" class="secondary sm" id="previewMusicBtn" title="Preview background music">▶</button>
+          </div>
+          <audio id="musicPreviewAudio" preload="none" class="hidden"></audio>
+        </div>
+        <div class="field" id="vidMusicVolField">
+          <label for="vidMusicVol"><span>Music volume</span><span id="vidMusicVolLabel">18%</span></label>
+          <div class="vol-wrap">
+            <input type="range" id="vidMusicVol" min="5" max="50" step="1" value="18">
+          </div>
+        </div>
       </div>
 
       <div class="check-row">
+        <label><input type="checkbox" id="vidMusicEnabled" checked> 🎵 Background music (TikTok no-copyright)</label>
         ${ancs.length ? `<label><input type="checkbox" id="vidAncestors"> Include thread above (${ancs.length} post${ancs.length === 1 ? "" : "s"})</label>` : ""}
         <label><input type="checkbox" id="vidAi"> AI chuẩn hóa tiếng Việt <span class="pill" id="aiBadge">checking…</span></label>
         <label><input type="checkbox" id="vidSlang" checked> Fallback regex slang</label>
@@ -845,8 +880,40 @@ async function refreshBackgrounds(selectName = null) {
   }
 }
 
+let musicTrackList = [];
+
+function fmtTrackDur(s) {
+  if (!s) return "";
+  const m = Math.floor(s / 60);
+  const sec = String(Math.round(s % 60)).padStart(2, "0");
+  return `${m}:${sec}`;
+}
+
+async function refreshMusicTracks(selectName = null) {
+  const sel = $("vidMusic");
+  if (!sel) return;
+  try {
+    const r = await fetch("/api/music");
+    const d = await r.json();
+    const list = d.tracks || [];
+    musicTrackList = list;
+    const opts = [`<option value="random">🎲 Random TikTok BGM (${list.length} track${list.length === 1 ? "" : "s"})</option>`];
+    for (const t of list) {
+      const info = t.duration ? ` (${fmtTrackDur(t.duration)})` : "";
+      opts.push(`<option value="${esc(t.name)}"${t.name === selectName ? " selected" : ""}>${esc(t.label)}${info}</option>`);
+    }
+    sel.innerHTML = opts.join("");
+    if (list.length === 0 && $("musicStatus")) {
+      $("musicStatus").textContent = "No tracks yet — click 'Download track' to auto-fetch copyright-free TikTok lofi music (or Generate will auto-download one).";
+    }
+  } catch (e) {
+    sel.innerHTML = `<option value="random">🎲 Random TikTok BGM (auto)</option>`;
+  }
+}
+
 async function setupVoiceAndVideo(p, preset = null) {
   refreshBackgrounds(preset?.background || null);
+  refreshMusicTracks(preset?.music || null);
 
   if (preset) {
     if (preset.theme && $("vidTheme")) $("vidTheme").value = preset.theme;
@@ -854,7 +921,126 @@ async function setupVoiceAndVideo(p, preset = null) {
       $("vidAncestors").checked = !!preset.include_ancestors;
       renderReplyOrderQueue();
     }
+    if (preset.music_enabled != null && $("vidMusicEnabled")) {
+      $("vidMusicEnabled").checked = !!preset.music_enabled;
+    }
+    if (preset.music_volume != null && preset.music_volume > 0 && $("vidMusicVol")) {
+      const pct = Math.max(5, Math.min(50, Math.round(Number(preset.music_volume) * 100)));
+      $("vidMusicVol").value = String(pct);
+      if ($("vidMusicVolLabel")) $("vidMusicVolLabel").textContent = `${pct}%`;
+    }
   }
+
+  // Background music controls & audio preview
+  const syncMusicControls = () => {
+    const enabled = !!$("vidMusicEnabled")?.checked;
+    if ($("vidMusic")) $("vidMusic").disabled = !enabled;
+    if ($("vidMusicVol")) $("vidMusicVol").disabled = !enabled;
+    if ($("previewMusicBtn")) $("previewMusicBtn").disabled = !enabled;
+    $("vidMusicField")?.classList.toggle("disabled-field", !enabled);
+    $("vidMusicVolField")?.classList.toggle("disabled-field", !enabled);
+    const audioEl = $("musicPreviewAudio");
+    if (!enabled && audioEl && !audioEl.paused) {
+      audioEl.pause();
+      if ($("previewMusicBtn")) $("previewMusicBtn").textContent = "▶";
+    }
+  };
+  $("vidMusicEnabled")?.addEventListener("change", syncMusicControls);
+  $("vidMusicVol")?.addEventListener("input", e => {
+    const pct = Number(e.target.value);
+    if ($("vidMusicVolLabel")) $("vidMusicVolLabel").textContent = `${pct}%`;
+    const audioEl = $("musicPreviewAudio");
+    if (audioEl) audioEl.volume = Math.min(1, Math.max(0.15, pct / 50));
+  });
+  $("vidMusic")?.addEventListener("change", () => {
+    const audioEl = $("musicPreviewAudio");
+    if (audioEl && !audioEl.paused) {
+      audioEl.pause();
+      if ($("previewMusicBtn")) $("previewMusicBtn").textContent = "▶";
+    }
+  });
+  if ($("previewMusicBtn")) {
+    const audioEl = $("musicPreviewAudio");
+    audioEl?.addEventListener("ended", () => { if ($("previewMusicBtn")) $("previewMusicBtn").textContent = "▶"; });
+    $("previewMusicBtn").onclick = () => {
+      if (!audioEl) return;
+      if (!audioEl.paused) {
+        audioEl.pause();
+        $("previewMusicBtn").textContent = "▶";
+        return;
+      }
+      const selected = $("vidMusic")?.value;
+      let track = musicTrackList.find(t => t.name === selected);
+      if (!track && musicTrackList.length) {
+        track = musicTrackList[Math.floor(Math.random() * musicTrackList.length)];
+      }
+      if (!track) {
+        $("vidStatus").className = "status";
+        $("vidStatus").textContent = "No local music tracks to preview yet.";
+        return;
+      }
+      const targetUrl = track.url || `/api/music/file/${encodeURIComponent(track.name)}`;
+      if (!audioEl.src.endsWith(targetUrl)) {
+        audioEl.src = targetUrl;
+      }
+      const pct = Number($("vidMusicVol")?.value || 18);
+      audioEl.volume = Math.min(1, Math.max(0.15, pct / 50));
+      audioEl.currentTime = 0;
+      audioEl.play().then(() => {
+        $("previewMusicBtn").textContent = "⏹";
+      }).catch(() => {});
+    };
+  }
+  syncMusicControls();
+
+  // Music manager tools
+  $("toggleMusicTools").onclick = () => $("musicTools").classList.toggle("open");
+  $("dlMusicYtBtn").onclick = async () => {
+    const btn = $("dlMusicYtBtn");
+    btn.disabled = true;
+    $("musicStatus").className = "status";
+    $("musicStatus").textContent = "Downloading copyright-free track via yt-dlp… (takes ~10–30s)";
+    try {
+      const r = await fetch("/api/music/youtube", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ url: $("musicYtUrl").value.trim() || null }),
+      });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || r.statusText);
+      $("musicYtUrl").value = "";
+      $("musicStatus").textContent = `Added ${d.added.label} (${fmtTrackDur(d.added.duration) || "?"} · ${d.added.size_mb} MB)`;
+      await refreshMusicTracks(d.added.name);
+    } catch (e) {
+      $("musicStatus").className = "status err";
+      $("musicStatus").textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+  $("uploadMusicBtn").onclick = async () => {
+    const file = $("musicFile").files?.[0];
+    if (!file) { $("musicStatus").className = "status err"; $("musicStatus").textContent = "Pick an audio file first."; return; }
+    const btn = $("uploadMusicBtn");
+    btn.disabled = true;
+    $("musicStatus").className = "status";
+    $("musicStatus").textContent = `Uploading ${file.name}…`;
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const r = await fetch("/api/music/upload", { method: "POST", body: fd });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.detail || r.statusText);
+      $("musicFile").value = "";
+      $("musicStatus").textContent = `Uploaded ${d.added.label} (${d.added.size_mb} MB)`;
+      await refreshMusicTracks(d.added.name);
+    } catch (e) {
+      $("musicStatus").className = "status err";
+      $("musicStatus").textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  };
 
   // Check local Ollama Qwen3.5-9B availability
   loadAiStatus().then(ai => {
@@ -1028,6 +1214,9 @@ async function setupVoiceAndVideo(p, preset = null) {
         theme: $("vidTheme").value,
         expand_slang: !!$("vidSlang").checked,
         use_ai: !!$("vidAi")?.checked,
+        music_enabled: !!$("vidMusicEnabled")?.checked,
+        music: $("vidMusic")?.value || "random",
+        music_volume: Number($("vidMusicVol")?.value || 18) / 100,
       };
       const r = await fetch("/api/video", {
         method: "POST",
@@ -1039,13 +1228,14 @@ async function setupVoiceAndVideo(p, preset = null) {
       $("vidStatus").textContent = `Done! Generated ${d.duration}s vertical video (${d.width}×${d.height}) and saved to History.`;
       const timeline = renderSegmentsHtml(d.segments || []);
       const voiceSummary = d.voice === d.comment_voice ? d.voice : `${d.voice} / comments: ${d.comment_voice}`;
+      const musicPart = d.music ? ` · ♪ ${esc(d.music)} (${Math.round((d.music_volume || 0) * 100)}%)` : " · ♪ off";
       const block = document.createElement("div");
       block.className = "video-card";
       block.innerHTML = `
         <video controls playsinline preload="metadata" src="${esc(d.url)}?t=${Date.now()}"></video>
         <div class="video-meta">
           <h3>${esc(d.filename)}</h3>
-          <p class="meta-line">${d.duration}s · ${d.width}×${d.height} · ${esc(voiceSummary)} (${d.pace}x) · ${esc(d.theme)} card · bg: ${esc(d.background)}</p>
+          <p class="meta-line">${d.duration}s · ${d.width}×${d.height} · ${esc(voiceSummary)} (${d.pace}x) · ${esc(d.theme)} card · bg: ${esc(d.background)}${musicPart}</p>
           <ul class="timeline">${timeline}</ul>
           <div class="row" style="margin:0">
             <a class="dl-btn" href="${esc(d.url)}" download="${esc(d.filename)}">⬇ Download MP4</a>
@@ -1175,6 +1365,7 @@ function renderHistoryCard(item) {
     voiceSummary !== "—" ? `${voiceSummary} (${item.pace}x)` : null,
     isVideo && item.theme ? `${item.theme} card` : null,
     isVideo && item.background ? `bg: ${item.background}` : null,
+    isVideo && item.music ? `♪ ${item.music}` : null,
     isVideo && nComments ? `${nComments} comment${nComments === 1 ? "" : "s"}` : null,
   ].filter(Boolean).join(" · ");
 
@@ -1274,6 +1465,9 @@ function renderHistoryList() {
         pace: item.pace,
         theme: item.theme || "light",
         background: item.background || null,
+        music_enabled: Boolean(item.music),
+        music: item.music || null,
+        music_volume: item.music_volume || null,
         include_ancestors: !!item.include_ancestors,
         use_ai: !!item.use_ai,
       });

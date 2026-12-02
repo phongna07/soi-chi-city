@@ -18,6 +18,7 @@ from playwright.async_api import Browser
 
 from .backgrounds import pick_background, probe_video
 from .card_render import CardData, card_from_post_dict, render_cards_png
+from .music import DEFAULT_MUSIC_VOLUME, pick_music, probe_audio, validate_music_volume
 from .tts import DEFAULT_PACE, Narrator, prepare_text_for_tts, slug, validate_pace
 
 VIDEO_WIDTH = 1080
@@ -72,6 +73,8 @@ class VideoResult:
     theme: str
     background: str
     segments: list[VideoSegment]
+    music: str | None = None
+    music_volume: float = DEFAULT_MUSIC_VOLUME
 
     def to_dict(self, shortcode: str) -> dict[str, Any]:
         return {
@@ -86,6 +89,8 @@ class VideoResult:
             "pace": self.pace,
             "theme": self.theme,
             "background": self.background,
+            "music": self.music,
+            "music_volume": self.music_volume if self.music else 0.0,
             "segments": [s.to_dict() for s in self.segments],
         }
 
@@ -284,8 +289,12 @@ def build_ffmpeg_command(
     out_path: Path,
     total_duration: float,
     start_offset: float = 0.0,
+    music_path: Path | None = None,
+    music_duration: float | None = None,
+    music_volume: float = DEFAULT_MUSIC_VOLUME,
+    music_start_offset: float = 0.0,
 ) -> list[str]:
-    """Build the FFmpeg command to composite background + animated Threads cards + narration audio."""
+    """Build the FFmpeg command to composite background + animated Threads cards + narration (+ optional BGM)."""
     cmd: list[str] = [ffmpeg, "-y", "-v", "error"]
 
     # Input 0: Minecraft background (loop if shorter than narration, else seek to start_offset)
@@ -301,6 +310,16 @@ def build_ffmpeg_command(
     # Input N+1: Narration audio
     audio_idx = len(card_pngs) + 1
     cmd += ["-i", str(audio_path)]
+
+    # Optional Input N+2: Background music track
+    mix_music = music_path is not None and music_volume > 0.0
+    music_idx: int | None = None
+    if mix_music:
+        music_idx = audio_idx + 1
+        if music_duration is not None and music_duration > total_duration + 1.5 and music_start_offset > 0:
+            cmd += ["-ss", f"{music_start_offset:.3f}", "-i", str(music_path)]
+        else:
+            cmd += ["-stream_loop", "-1", "-i", str(music_path)]
 
     # Build filter_complex graph
     filters: list[str] = [
@@ -327,10 +346,32 @@ def build_ffmpeg_command(
         )
 
     final_v = f"[bg{len(card_pngs)}]"
+    audio_map = f"{audio_idx}:a"
+    if mix_music and music_idx is not None:
+        fade_in = min(0.5, total_duration * 0.15)
+        fade_out = min(1.2, total_duration * 0.25)
+        fade_out_start = max(0.0, total_duration - fade_out)
+        filters.append(
+            f"[{audio_idx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo[narr]"
+        )
+        filters.append(
+            f"[{music_idx}:a]atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS,"
+            f"aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,"
+            f"loudnorm=I=-16:TP=-1.5:LRA=11,"
+            f"volume={music_volume:.3f},"
+            f"afade=t=in:st=0:d={fade_in:.2f},"
+            f"afade=t=out:st={fade_out_start:.3f}:d={fade_out:.2f}[bgm]"
+        )
+        filters.append(
+            "[narr][bgm]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,"
+            "alimiter=limit=0.95:attack=5:release=50[aout]"
+        )
+        audio_map = "[aout]"
+
     cmd += [
         "-filter_complex", ";".join(filters),
         "-map", final_v,
-        "-map", f"{audio_idx}:a",
+        "-map", audio_map,
         "-t", f"{total_duration:.3f}",
         "-c:v", "libx264",
         "-preset", "veryfast",
@@ -365,6 +406,11 @@ async def generate_video(
     theme: Literal["light", "dark"] = "light",
     browser: Browser | None = None,
     auto_download_bg: bool = True,
+    music_enabled: bool = True,
+    music: str | None = None,
+    music_volume: float = DEFAULT_MUSIC_VOLUME,
+    music_dir: Path | None = None,
+    auto_download_music: bool = True,
 ) -> VideoResult:
     """Generate a 9:16 Threads-over-Minecraft narrated MP4 video into `folder/videos/`."""
     ffmpeg = shutil.which("ffmpeg")
@@ -373,6 +419,8 @@ async def generate_video(
 
     if theme not in ("light", "dark"):
         raise ValueError(f"Unsupported theme {theme!r}: expected 'light' or 'dark'.")
+
+    resolved_music_vol = validate_music_volume(music_volume)
 
     items = select_entries(
         meta,
@@ -386,6 +434,17 @@ async def generate_video(
 
     bg_path = await asyncio.to_thread(pick_background, background, bg_dir, auto_download_bg)
     bg_duration, _, _ = await asyncio.to_thread(probe_video, bg_path)
+
+    use_music = (
+        bool(music_enabled)
+        and resolved_music_vol > 0.0
+        and (music is None or music.strip().lower() not in ("none", "off"))
+    )
+    music_path: Path | None = None
+    music_duration: float | None = None
+    if use_music:
+        music_path = await asyncio.to_thread(pick_music, music, music_dir, auto_download_music)
+        music_duration = await asyncio.to_thread(probe_audio, music_path)
 
     # 1. Synthesize Vietnamese narration per segment (CPU-heavy -> worker thread)
     segments, full_audio, sr, resolved_main, resolved_comment = await asyncio.to_thread(
@@ -443,6 +502,9 @@ async def generate_video(
             out_path=out_path,
             total_duration=total_duration,
             start_offset=start_offset,
+            music_path=music_path,
+            music_duration=music_duration,
+            music_volume=resolved_music_vol,
         )
 
         def _run_ffmpeg() -> None:
@@ -470,4 +532,6 @@ async def generate_video(
         theme=theme,
         background=bg_path.name,
         segments=segments,
+        music=music_path.name if music_path else None,
+        music_volume=resolved_music_vol if music_path else 0.0,
     )

@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -24,6 +24,14 @@ from .backgrounds import (
 )
 from .fetcher import ThreadsFetcher
 from .history import HistoryStore
+from .music import (
+    DEFAULT_MUSIC_VOLUME,
+    default_music_dir,
+    download_youtube_music,
+    list_music,
+    resolve_music_file,
+    save_uploaded_music,
+)
 from .normalizer import (
     AINormalizerError,
     check_ollama_status,
@@ -38,6 +46,8 @@ OUTPUT_DIR = Path(os.environ.get("THREADS_OUTPUT_DIR", "output")).resolve()
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 BACKGROUNDS_DIR = default_backgrounds_dir()
 BACKGROUNDS_DIR.mkdir(parents=True, exist_ok=True)
+MUSIC_DIR = default_music_dir()
+MUSIC_DIR.mkdir(parents=True, exist_ok=True)
 _INDEX = (Path(__file__).parent / "static" / "index.html").read_text(encoding="utf-8")
 _HISTORY_STORES: dict[Path, HistoryStore] = {}
 
@@ -97,6 +107,9 @@ class VideoRequest(BaseModel):
     expand_slang: bool = True
     use_ai: bool = False
     ai_model: str | None = None
+    music_enabled: bool = True
+    music: str | None = None  # None or "random" = pick a random copyright-free TikTok track
+    music_volume: float = DEFAULT_MUSIC_VOLUME
 
 
 class NormalizeRequest(BaseModel):
@@ -113,6 +126,11 @@ class YoutubeBackgroundRequest(BaseModel):
     name: str | None = None
     start_sec: int = 20
     duration_sec: int = 90
+
+
+class YoutubeMusicRequest(BaseModel):
+    url: str | None = None  # omit to fetch a default no-copyright TikTok lofi track
+    name: str | None = None
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -362,6 +380,64 @@ async def upload_background(file: UploadFile = File(...)) -> dict:
     }
 
 
+@app.get("/api/music")
+def music_tracks() -> dict:
+    tracks = list_music(MUSIC_DIR)
+    return {
+        "tracks": [t.to_dict() for t in tracks],
+        "default_volume": DEFAULT_MUSIC_VOLUME,
+        "ytdlp_available": shutil.which("yt-dlp") is not None,
+        "ffmpeg_available": shutil.which("ffmpeg") is not None,
+        "directory": str(MUSIC_DIR),
+    }
+
+
+@app.api_route("/api/music/file/{filename}", methods=["GET", "HEAD"])
+def get_music_file(filename: str) -> FileResponse:
+    try:
+        path = resolve_music_file(filename, MUSIC_DIR)
+    except FileNotFoundError as e:
+        raise HTTPException(404, str(e))
+    return FileResponse(path)
+
+
+@app.post("/api/music/youtube")
+async def add_youtube_music(req: YoutubeMusicRequest) -> dict:
+    try:
+        track = await asyncio.to_thread(
+            download_youtube_music,
+            req.url,
+            MUSIC_DIR,
+            req.name,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
+    return {
+        "added": track.to_dict(),
+        "tracks": [t.to_dict() for t in list_music(MUSIC_DIR)],
+    }
+
+
+@app.post("/api/music/upload")
+async def upload_music(file: UploadFile = File(...)) -> dict:
+    content = await file.read()
+    try:
+        track = await asyncio.to_thread(
+            save_uploaded_music,
+            file.filename or "track.mp3",
+            content,
+            MUSIC_DIR,
+        )
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {
+        "added": track.to_dict(),
+        "tracks": [t.to_dict() for t in list_music(MUSIC_DIR)],
+    }
+
+
 @app.post("/api/video")
 async def create_video(req: VideoRequest) -> dict:
     """Generate a 9:16 Threads-over-Minecraft narrated video for an extracted post."""
@@ -394,6 +470,10 @@ async def create_video(req: VideoRequest) -> dict:
             bg_dir=BACKGROUNDS_DIR,
             theme=req.theme,
             browser=browser,
+            music_enabled=req.music_enabled,
+            music=req.music,
+            music_volume=req.music_volume,
+            music_dir=MUSIC_DIR,
         )
     except (ValueError, FileNotFoundError) as e:
         raise HTTPException(400, str(e))
